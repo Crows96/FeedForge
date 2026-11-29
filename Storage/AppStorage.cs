@@ -36,6 +36,9 @@ public sealed class AppStorage
 
     public AppSettings Settings { get; private set; } = new();
     public List<NetworkConfig> Networks { get; private set; } = new();
+    /// <summary>Списки сетей (файл lists.json в папке данных). Состав списка хранится в самих сетях (ListIds).</summary>
+    public List<NetworkList> Lists { get; private set; } = new();
+    private string ListsPath => Path.Combine(Settings.DataDir, "lists.json");
     /// <summary>Сообщение о проблемах при загрузке (повреждённые файлы), показывается пользователю.</summary>
     public string? Warning { get; private set; }
 
@@ -65,8 +68,61 @@ public sealed class AppStorage
         catch (Exception ex) { Warning = "Не удалось сохранить настройки: " + ex.Message; }
     }
 
+    private void LoadLists()
+    {
+        Lists = new List<NetworkList>();
+        try
+        {
+            if (File.Exists(ListsPath))
+                Lists = JsonSerializer.Deserialize<List<NetworkList>>(File.ReadAllText(ListsPath), JsonIo.Options) ?? new List<NetworkList>();
+        }
+        catch
+        {
+            Warning = "Не удалось прочитать lists.json (списки сетей).";
+        }
+        Lists = Lists.Where(l => !string.IsNullOrWhiteSpace(l.Id)).ToList();
+    }
+
+    public void SaveLists()
+    {
+        try { JsonIo.WriteAtomic(ListsPath, Lists); }
+        catch (Exception ex) { Warning = "Не удалось сохранить списки сетей: " + ex.Message; }
+    }
+
+    public NetworkList AddList(string name)
+    {
+        var l = new NetworkList { Name = name.Trim() };
+        Lists.Add(l);
+        SaveLists();
+        return l;
+    }
+
+    public void RenameList(NetworkList l, string name)
+    {
+        l.Name = name.Trim();
+        SaveLists();
+    }
+
+    /// <summary>Удаляет только сам список: сети остаются, из них убирается его идентификатор.</summary>
+    public void DeleteList(NetworkList l)
+    {
+        Lists.Remove(l);
+        SaveLists();
+        foreach (var n in Networks)
+            if (n.ListIds.RemoveAll(id => id == l.Id) > 0) SaveNetwork(n);
+        if (Settings.ActiveListId == l.Id)
+        {
+            Settings.ActiveListId = "";
+            SaveSettings();
+        }
+    }
+
+    public bool ListNameTaken(string name, NetworkList? except) =>
+        Lists.Any(l => l != except && string.Equals(l.Name, name.Trim(), StringComparison.CurrentCultureIgnoreCase));
+
     public void ReloadNetworks()
     {
+        LoadLists();
         Networks = new List<NetworkConfig>();
         if (!Directory.Exists(NetworksDir)) return;
 
@@ -79,6 +135,7 @@ public sealed class AppStorage
                 if (n == null || string.IsNullOrWhiteSpace(n.Id)) throw new InvalidDataException("пустой файл");
                 n.Build ??= new UiSettings();
                 n.Sources ??= new List<NetworkSource>();
+                n.ListIds ??= new List<string>();
                 if (string.IsNullOrWhiteSpace(n.Slug)) n.Slug = UniqueSlug(n.Name, n);
                 Networks.Add(n);
             }

@@ -18,6 +18,13 @@ public sealed class NetworkSource
 }
 
 /// <summary>Сеть: источники + свои настройки + состояние последнего запуска. Хранится отдельным файлом.</summary>
+/// <summary>Список сетей, который создаёт пользователь (например, «Списки на эту неделю»). Сеть может быть в нескольких списках.</summary>
+public sealed class NetworkList
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+}
+
 public sealed class NetworkConfig
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -25,6 +32,8 @@ public sealed class NetworkConfig
     /// <summary>Короткое имя латиницей: папка результата и (позже) папка на S3.</summary>
     public string Slug { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    /// <summary>Списки, в которых состоит сеть (идентификаторы из lists.json).</summary>
+    public List<string> ListIds { get; set; } = new();
     public List<NetworkSource> Sources { get; set; } = new();
     public UiSettings Build { get; set; } = new();
     public int LimitMode { get; set; } = 1;   // 1 — на каждый каталог
@@ -73,6 +82,8 @@ public sealed class RunRecord
 public sealed class AppSettings
 {
     public string DataDir { get; set; } = "";
+    /// <summary>Выбранный в главном окне список сетей (пусто — «Все сети»).</summary>
+    public string ActiveListId { get; set; } = "";
     public string CacheDir { get; set; } = "";
     /// <summary>Куда сохраняются результаты Excel (локально, на ПК).</summary>
     public string OutputDir { get; set; } = "";
@@ -152,7 +163,7 @@ public static class Translit
     }
 }
 
-/// <summary>Свежесть фида по дате изменения файла (без скачивания). Правило как в FeedChecker: «обновлён сегодня» или «старый на N дн.».</summary>
+/// <summary>Актуальность фида по дате изменения файла (без скачивания). Правило как в FeedChecker: «обновлён сегодня» или «старый на N дн.».</summary>
 public static class Freshness
 {
     public static DateOnly Today(AppSettings s) => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(s.TimezoneHours));

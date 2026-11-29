@@ -3,7 +3,7 @@ namespace FeedForge;
 /// <summary>
 /// Главное окно: слева список сетей, справа настройки выбранной сети, её источники и журнал.
 /// Настройки каждой сети сохраняются сразу при изменении. Старт обрабатывает отмеченные сети:
-/// проверка свежести → кэш исходных файлов → конвертация (пока в Excel; сборка JSON появится на шаге 3).
+/// проверка актуальности → кэш исходных файлов → конвертация (пока в Excel; сборка JSON появится на шаге 3).
 /// </summary>
 public sealed class NetworksForm : Form
 {
@@ -22,7 +22,6 @@ public sealed class NetworksForm : Form
     private readonly Button btnAdd = new() { Text = "+ Сеть...", AutoSize = true };
     private readonly Button btnEdit = new() { Text = "Изменить...", AutoSize = true };
     private readonly Button btnDelete = new() { Text = "Удалить", AutoSize = true };
-    private readonly Button btnFresh = new() { Text = "Проверить свежесть", AutoSize = true };
     private readonly Button btnSettings = new() { Text = "Настройки...", AutoSize = true };
     private readonly Button btnOld = new() { Text = "JSON → Excel", AutoSize = true };
     private readonly Button btnPreview = new() { Text = "Предрасчёт", AutoSize = true };
@@ -39,6 +38,14 @@ public sealed class NetworksForm : Form
         View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, MultiSelect = false,
         Dock = DockStyle.Fill, GridLines = true
     };
+
+    // ---- списки сетей
+    private readonly ComboBox cmbList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
+    private readonly Button btnLists = new() { Text = "Списки ▾", AutoSize = true };
+    private readonly Button btnCheckAll = new() { Text = "Отметить все", AutoSize = true };
+    private readonly Button btnUncheckAll = new() { Text = "Снять все", AutoSize = true };
+    private readonly ContextMenuStrip menuNet = new();
+    private readonly ContextMenuStrip menuListsBtn = new();
 
     // ---- вкладки
     private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
@@ -88,6 +95,7 @@ public sealed class NetworksForm : Form
     private readonly CheckBox chkSubject = new() { Text = "Регион — субъект РФ (область, край, республика) по справочнику", AutoSize = true };
     private readonly CheckBox chkPromo = new() { Text = "Только акционные офферы (с ключом price_old)", AutoSize = true };
     private readonly CheckBox chkMerge = new() { Text = "Собирать только уникальные товары", AutoSize = true };
+    private FlowLayoutPanel? rowCatalogDays;   // строка «Срок действия каталогов» (в общем каталоге скрыта)
     private readonly CheckBox chkCombine = new() { Text = "Объединить файлы сети в один результат", AutoSize = true };
     private readonly CheckBox chkRepeats = new() { Text = "Один товар может быть в разных каталогах (иначе — только в одном)", AutoSize = true };
     private readonly CheckBox chkUpload = new() { Text = "Загружать JSON на S3 (исходящее подключение)", AutoSize = true };
@@ -199,10 +207,11 @@ public sealed class NetworksForm : Form
     {
         // колонки списка
         list.Columns.Add("Сеть", 190);
-        list.Columns.Add("Ист.", 45);
-        list.Columns.Add("Свежесть", 130);
+        list.Columns.Add("Источников", 80);
+        list.Columns.Add("Актуальность фида", 150);
         list.Columns.Add("Запуск", 105);
         list.Columns.Add("Статус", 200);
+        list.Columns.Add("Списки", 150);
 
         // вкладка «Настройки»
         var settings = new FlowLayoutPanel
@@ -218,14 +227,15 @@ public sealed class NetworksForm : Form
         settings.Controls.Add(chkPromo);
         settings.Controls.Add(chkPreferPromo);
         settings.Controls.Add(chkCombine);
-        settings.Controls.Add(Row(Lbl("Срок действия каталогов, дней:"), numCatalogDays, Lbl("(0 — как в файле; иначе date_end = date_start + N)")));
+        rowCatalogDays = Row(Lbl("Срок действия каталогов, дней:"), numCatalogDays, Lbl("(0 — как в файле; иначе date_end = date_start + N)"));
+        settings.Controls.Add(rowCatalogDays);
 
         // Отбор по цене и охвату: виден в режимах «Общий каталог» и «Свои настройки»
         selPanel.Controls.Add(Hdr("Цена и охват"));
         selPanel.Controls.Add(Row(Lbl("Макс. разброс цен, %:"), numSpread, Lbl("  Цена:"), cmbPrice));
         selPanel.Controls.Add(chkSpreadOff);
         selPanel.Controls.Add(Row(chkShop, numShop));
-        selPanel.Controls.Add(Hdr("Каталог «Россия» (общий каталог и YML)"));
+        selPanel.Controls.Add(Hdr("Каталог «Россия», создаваемый программой (общий каталог и YML-фиды)"));
         selPanel.Controls.Add(Row(Lbl("Срок действия, дней:"), numYmlDays));
         selPanel.Controls.Add(Row(Lbl("Условия:"), txtYmlConditions));
         settings.Controls.Add(selPanel);
@@ -283,11 +293,18 @@ public sealed class NetworksForm : Form
 
         split.Dock = DockStyle.Fill;
         split.Orientation = Orientation.Vertical;
+        var listHeader = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(2, 4, 2, 2) };
+        listHeader.Controls.Add(new Label { Text = "Список:", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
+        listHeader.Controls.Add(cmbList);
+        listHeader.Controls.Add(btnLists);
+        listHeader.Controls.Add(btnCheckAll);
+        listHeader.Controls.Add(btnUncheckAll);
         split.Panel1.Controls.Add(list);
+        split.Panel1.Controls.Add(listHeader);
         split.Panel2.Controls.Add(tabs);
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6) };
-        foreach (var b in new[] { btnStart, btnStop, btnPreview, btnAnalyze, btnAdd, btnS3Nets, btnEdit, btnDelete, btnFresh, btnSettings, btnOld })
+        foreach (var b in new[] { btnStart, btnStop, btnPreview, btnAnalyze, btnAdd, btnS3Nets, btnEdit, btnDelete, btnSettings, btnOld })
         {
             b.Margin = new Padding(3, 3, 9, 3);
             top.Controls.Add(b);
@@ -322,7 +339,6 @@ public sealed class NetworksForm : Form
         btnAnalyze.Click += async (_, _) => await StartAsync(RunKind.Analyze);
         btnStart.Click += async (_, _) => await StartAsync(RunKind.Json);
         btnStop.Click += (_, _) => cts?.Cancel();
-        btnFresh.Click += async (_, _) => await CheckFreshnessAsync();
         btnRecode.Click += (_, _) => EditRecode();
 
         list.SelectedIndexChanged += (_, _) => ShowCurrent();
@@ -333,6 +349,12 @@ public sealed class NetworksForm : Form
             store.SaveNetwork(n);
         };
         list.DoubleClick += (_, _) => EditNetwork();
+        list.ContextMenuStrip = menuNet;
+        menuNet.Opening += BuildNetworkMenu;
+        cmbList.SelectedIndexChanged += (_, _) => ListChanged();
+        btnLists.Click += (_, _) => ShowListsMenu();
+        btnCheckAll.Click += (_, _) => SetAllChecked(true);
+        btnUncheckAll.Click += (_, _) => SetAllChecked(false);
 
         foreach (var c in new Control[] { numSpread, numShop, numLimit, numYmlDays, numCatalogDays })
             ((NumericUpDown)c).ValueChanged += (_, _) => SettingChanged();
@@ -360,18 +382,20 @@ public sealed class NetworksForm : Form
 
     private void RefreshList(string? selectId)
     {
+        RefreshListCombo();
         applying = true;
         list.BeginUpdate();
         try
         {
             list.Items.Clear();
-            foreach (var n in store.Networks)
+            foreach (var n in VisibleNetworks().ToList())
             {
                 var item = new ListViewItem(n.Name) { Tag = n, Checked = n.Enabled };
                 item.SubItems.Add(n.Sources.Count.ToString());
                 item.SubItems.Add(freshness.TryGetValue(n.Id, out var f) ? f : "");
                 item.SubItems.Add(FormatRun(n));
                 item.SubItems.Add(n.LastStatus);
+                item.SubItems.Add(ListNames(n));
                 list.Items.Add(item);
                 if (n.Id == selectId) item.Selected = true;
             }
@@ -395,6 +419,7 @@ public sealed class NetworksForm : Form
             item.SubItems[2].Text = freshness.TryGetValue(n.Id, out var f) ? f : "";
             item.SubItems[3].Text = FormatRun(n);
             item.SubItems[4].Text = n.LastStatus;
+            item.SubItems[5].Text = ListNames(n);
         }
     }
 
@@ -434,7 +459,11 @@ public sealed class NetworksForm : Form
             var s = current.Build;
             cmbPreset.SelectedIndex = Math.Clamp(current.Preset, 0, 2);
             lblPresetHint.Text = PresetHint(cmbPreset.SelectedIndex);
-            selPanel.Visible = cmbPreset.SelectedIndex >= 1;    // цена и охват — в режимах «Общий каталог» и «Свои настройки»
+            // «Общий каталог»: файлы сети всегда собираются в один каталог, а сроки задаёт блок «Каталог «Россия»»
+        bool commonMode = cmbPreset.SelectedIndex == 1;
+        chkCombine.Visible = !commonMode;
+        if (rowCatalogDays != null) rowCatalogDays.Visible = !commonMode;
+        selPanel.Visible = cmbPreset.SelectedIndex >= 1;    // цена и охват — в режимах «Общий каталог» и «Свои настройки»
             advPanel.Visible = cmbPreset.SelectedIndex == 2;   // остальные расширенные настройки — только в «Свои настройки»
             chkPreferPromo.Checked = current.PreferPromo;
             numSpread.Value = Math.Clamp(s.Spread, numSpread.Minimum, numSpread.Maximum);
@@ -576,6 +605,7 @@ public sealed class NetworksForm : Form
         n.Build = new UiSettings();
         n.Preset = 0;
         ApplyPresetValues(n.Build, 0);
+        if (ActiveList() is { } al) n.ListIds.Add(al.Id);   // новая сеть попадает в открытый список
         store.AddNetwork(n);
         RefreshList(n.Id);
     }
@@ -611,6 +641,7 @@ public sealed class NetworksForm : Form
                 Preset = 0
             };
             ApplyPresetValues(n.Build, 0);
+            if (ActiveList() is { } al) n.ListIds.Add(al.Id);   // и сети из S3 — тоже
             store.AddNetwork(n);
             known.Add(uriFolder);
             lastId = n.Id;
@@ -657,8 +688,21 @@ public sealed class NetworksForm : Form
     {
         if (current == null) return;
         var n = current;
-        if (MessageBox.Show(this, $"Удалить сеть «{n.Name}» (настройки и источники)?\nФайлы результатов не удаляются.",
-                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        var al = ActiveList();
+        bool inActive = al != null && n.ListIds.Contains(al.Id);
+        using (var dlg = new DeleteNetworkDialog(n.Name, inActive ? al!.Name : null, ListNames(n)))
+        {
+            dlg.ShowDialog(this);
+            if (dlg.Choice == DeleteChoice.Cancel) return;
+            if (dlg.Choice == DeleteChoice.RemoveFromList)
+            {
+                n.ListIds.Remove(al!.Id);
+                store.SaveNetwork(n);
+                RefreshList(null);
+                lblStatus.Text = $"Сеть «{n.Name}» убрана из списка «{al.Name}».";
+                return;
+            }
+        }
 
         store.DeleteNetwork(n);
         long size = cache.SizeBytes(n.Slug);
@@ -703,7 +747,7 @@ public sealed class NetworksForm : Form
         }
     }
 
-    // ================================================================== свежесть
+    // ================================================================== актуальность фида
 
     private sealed record SourceAge(NetworkSource Source, SourceProbe Probe, int? Age);
 
@@ -713,7 +757,7 @@ public sealed class NetworksForm : Form
         var expanded = await cache.ExpandAsync(n.Sources, ct);
         var probes = await Task.WhenAll(expanded.Select(e => e.Known != null ? Task.FromResult(e.Known) : cache.ProbeAsync(e.Source.Source, ct)));
         return expanded.Select((e, i) =>
-            new SourceAge(e.Source, probes[i], probes[i].Ok ? Freshness.AgeDays(probes[i].LastModified, store.Settings) : null)).ToList();
+            new SourceAge(e.Source, probes[i], probes[i].Ok ? Freshness.AgeDays(probes[i].LastModified ?? probes[i].ContentDate, store.Settings) : null)).ToList();
     }
 
     private string DescribeFreshness(List<SourceAge> ages)
@@ -722,55 +766,9 @@ public sealed class NetworksForm : Form
         var known = ages.Where(a => a.Age != null).ToList();
         if (known.Count == 0) return ages.All(a => !a.Probe.Ok) ? "ошибка проверки" : "дата неизвестна";
         int stale = known.Count(a => Freshness.IsStale(a.Age, store.Settings));
-        if (stale == 0) return known.Max(a => a.Age) == 0 ? "обновлён сегодня" : "свежий";
+        if (stale == 0) return known.Max(a => a.Age) == 0 ? "обновлён сегодня" : "актуален";
         if (known.Count == 1 || stale == known.Count) return Freshness.Describe(known.Min(a => a.Age));
         return $"старых: {stale} из {known.Count}";
-    }
-
-    private async Task CheckFreshnessAsync()
-    {
-        if (busy) return;
-        var nets = CheckedNetworks();
-        if (nets.Count == 0 && current != null) nets = new List<NetworkConfig> { current };
-        if (nets.Count == 0) return;
-
-        SetBusy(true);
-        cts = new CancellationTokenSource();
-        try
-        {
-            int i = 0;
-            foreach (var n in nets)
-            {
-                lblStatus.Text = $"Проверяю свежесть: {n.Name} ({++i} из {nets.Count})";
-                freshness[n.Id] = "проверяю...";
-                UpdateRow(n);
-                try
-                {
-                    var ages = await ProbeNetworkAsync(n, cts.Token);
-                    freshness[n.Id] = DescribeFreshness(ages);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    freshness[n.Id] = "ошибка: " + ex.Message.Split('\n')[0];
-                }
-                UpdateRow(n);
-            }
-            lblStatus.Text = "Проверка свежести завершена.";
-        }
-        catch (OperationCanceledException)
-        {
-            lblStatus.Text = "Проверка остановлена.";
-        }
-        finally
-        {
-            cts?.Dispose();
-            cts = null;
-            SetBusy(false);
-        }
     }
 
     /// <summary>Настройки сжатия картинок из настроек сети (одно место для запуска, справки и окна Excel).</summary>
@@ -784,10 +782,10 @@ public sealed class NetworksForm : Form
     private static int IndexToGeo(int idx) => idx switch { 1 => 1, 2 => 4, _ => 0 };
 
     /// <summary>Кнопка «JSON → Excel»: сначала окно настроек, которые есть только у Excel, потом запуск.</summary>
-    private async Task StartExcelAsync()
+    private async Task StartExcelAsync(IReadOnlyList<NetworkConfig>? only = null)
     {
         if (busy) return;
-        var nets = CheckedNetworks();
+        var nets = only?.ToList() ?? CheckedNetworks();
         if (nets.Count == 0)
         {
             MessageBox.Show(this, "Отметьте галочкой хотя бы одну сеть.", Text);
@@ -805,7 +803,7 @@ public sealed class NetworksForm : Form
             n.Build.Zip = dlg.Zip;
             store.SaveNetwork(n);
         }
-        if (res == DialogResult.OK) await StartAsync(RunKind.Excel);
+        if (res == DialogResult.OK) await StartAsync(RunKind.Excel, nets);
     }
 
     /// <summary>Настройки основного окна, которые Excel тоже использует (показываются в окне настроек Excel для справки).</summary>
@@ -828,6 +826,231 @@ public sealed class NetworksForm : Form
         return string.Join("\n", parts.Select(p => "• " + p));
     }
 
+    // ================================================================== списки сетей и меню по правой кнопке
+
+    private sealed record ListChoice(NetworkList? List, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
+    private bool fillingCombo;
+
+    private NetworkList? ActiveList() => store.Lists.FirstOrDefault(l => l.Id == store.Settings.ActiveListId);
+
+    /// <summary>Сети, которые показывает таблица: все или только из выбранного списка.</summary>
+    private IEnumerable<NetworkConfig> VisibleNetworks()
+    {
+        var l = ActiveList();
+        return l == null ? store.Networks : store.Networks.Where(n => n.ListIds.Contains(l.Id));
+    }
+
+    private string ListNames(NetworkConfig n) =>
+        string.Join(", ", store.Lists.Where(l => n.ListIds.Contains(l.Id)).Select(l => l.Name));
+
+    private static string NetsText(int count)
+    {
+        int m100 = count % 100, m10 = count % 10;
+        string word = m100 is >= 11 and <= 14 ? "сетей" : m10 == 1 ? "сеть" : m10 is >= 2 and <= 4 ? "сети" : "сетей";
+        return $"{count} {word}";
+    }
+
+    private void RefreshListCombo()
+    {
+        fillingCombo = true;
+        try
+        {
+            var active = ActiveList();
+            if (active == null) store.Settings.ActiveListId = "";   // выбранного списка уже нет
+            cmbList.Items.Clear();
+            cmbList.Items.Add(new ListChoice(null, $"Все сети ({store.Networks.Count})"));
+            foreach (var l in store.Lists)
+                cmbList.Items.Add(new ListChoice(l, $"{l.Name} ({store.Networks.Count(n => n.ListIds.Contains(l.Id))})"));
+            cmbList.SelectedIndex = active == null ? 0 : store.Lists.IndexOf(active) + 1;
+        }
+        finally
+        {
+            fillingCombo = false;
+        }
+    }
+
+    private void ListChanged()
+    {
+        if (fillingCombo || applying) return;
+        store.Settings.ActiveListId = (cmbList.SelectedItem as ListChoice)?.List?.Id ?? "";
+        store.SaveSettings();
+        RefreshList(null);
+    }
+
+    private void SetAllChecked(bool on)
+    {
+        list.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in list.Items) item.Checked = on;
+        }
+        finally
+        {
+            list.EndUpdate();
+        }
+    }
+
+    /// <summary>Над какими сетями работает пункт меню: если нажали на отмеченную сеть и отмечено несколько — над всеми отмеченными.</summary>
+    private List<NetworkConfig> ContextTargets(NetworkConfig clicked)
+    {
+        var checkedNets = CheckedNetworks();
+        return checkedNets.Count >= 2 && checkedNets.Contains(clicked) ? checkedNets : new List<NetworkConfig> { clicked };
+    }
+
+    private void BuildNetworkMenu(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        menuNet.Items.Clear();
+        var hit = list.HitTest(list.PointToClient(Cursor.Position)).Item;
+
+        if (hit?.Tag is not NetworkConfig clicked)
+        {
+            // пустое место таблицы
+            menuNet.Items.Add("Отметить все", null, (_, _) => SetAllChecked(true));
+            menuNet.Items.Add("Снять все отметки", null, (_, _) => SetAllChecked(false));
+            menuNet.Items.Add(new ToolStripSeparator());
+            menuNet.Items.Add("Новый список…", null, (_, _) => CreateList(null, true));
+            return;
+        }
+
+        if (!hit.Selected) hit.Selected = true;   // клик правой кнопкой выбирает сеть, как в проводнике
+        var targets = ContextTargets(clicked);
+        string sfx = targets.Count > 1 ? $" — {NetsText(targets.Count)}" : "";
+
+        menuNet.Items.Add("Старт" + sfx, null, async (_, _) => await StartAsync(RunKind.Json, targets));
+        menuNet.Items.Add("Предрасчёт" + sfx, null, async (_, _) => await StartAsync(RunKind.Preview, targets));
+        menuNet.Items.Add("Анализ сети" + sfx, null, async (_, _) => await StartAsync(RunKind.Analyze, targets));
+        menuNet.Items.Add("JSON → Excel…" + sfx, null, async (_, _) => await StartExcelAsync(targets));
+        menuNet.Items.Add(new ToolStripSeparator());
+
+        var add = new ToolStripMenuItem("Добавить в список" + sfx);
+        foreach (var l in store.Lists)
+        {
+            var target = l;
+            bool all = targets.All(n => n.ListIds.Contains(target.Id));
+            var item = new ToolStripMenuItem(target.Name) { Enabled = !all, ToolTipText = all ? "Уже в этом списке" : "" };
+            item.Click += (_, _) => AddToList(targets, target);
+            add.DropDownItems.Add(item);
+        }
+        if (store.Lists.Count > 0) add.DropDownItems.Add(new ToolStripSeparator());
+        add.DropDownItems.Add("＋ Новый список…", null, (_, _) => CreateList(targets, false));
+        menuNet.Items.Add(add);
+
+        var remove = new ToolStripMenuItem("Убрать из списка" + sfx);
+        foreach (var l in store.Lists.Where(x => targets.Any(n => n.ListIds.Contains(x.Id))))
+        {
+            var target = l;
+            remove.DropDownItems.Add(target.Name, null, (_, _) => RemoveFromList(targets, target));
+        }
+        remove.Enabled = remove.DropDownItems.Count > 0;
+        menuNet.Items.Add(remove);
+        menuNet.Items.Add(new ToolStripSeparator());
+
+        menuNet.Items.Add("Открыть папку результата", null, (_, _) => OpenFolder(Path.Combine(store.Settings.OutputDir, clicked.Slug)));
+        menuNet.Items.Add("Открыть папку кэша", null, (_, _) => OpenFolder(Path.Combine(store.Settings.CacheDir, clicked.Slug)));
+        menuNet.Items.Add(new ToolStripSeparator());
+        menuNet.Items.Add("Изменить…", null, (_, _) => EditNetwork());
+        menuNet.Items.Add("Удалить…", null, (_, _) => DeleteNetwork());
+    }
+
+    private void OpenFolder(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            MessageBox.Show(this, $"Папки ещё нет:\n{path}\n\nОна появится после первого запуска.", Text);
+            return;
+        }
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
+    private void AddToList(List<NetworkConfig> targets, NetworkList l)
+    {
+        int added = 0;
+        foreach (var n in targets)
+        {
+            if (n.ListIds.Contains(l.Id)) continue;
+            n.ListIds.Add(l.Id);
+            store.SaveNetwork(n);
+            added++;
+        }
+        RefreshList(current?.Id);
+        lblStatus.Text = $"В список «{l.Name}» добавлено: {NetsText(added)}.";
+    }
+
+    private void RemoveFromList(List<NetworkConfig> targets, NetworkList l)
+    {
+        int removed = 0;
+        foreach (var n in targets)
+        {
+            if (!n.ListIds.Remove(l.Id)) continue;
+            store.SaveNetwork(n);
+            removed++;
+        }
+        RefreshList(ActiveList()?.Id == l.Id ? null : current?.Id);
+        lblStatus.Text = $"Из списка «{l.Name}» убрано: {NetsText(removed)}.";
+    }
+
+    /// <summary>Создаёт список; targets — сети, которые сразу в него попадут. switchTo — открыть новый список.</summary>
+    private void CreateList(List<NetworkConfig>? targets, bool switchTo)
+    {
+        using var dlg = new TextPromptDialog("Новый список", "Название списка:", "",
+            name => store.ListNameTaken(name, null) ? "Список с таким названием уже есть." : null);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var l = store.AddList(dlg.Value);
+        if (targets != null)
+        {
+            foreach (var n in targets)
+            {
+                if (!n.ListIds.Contains(l.Id)) n.ListIds.Add(l.Id);
+                store.SaveNetwork(n);
+            }
+        }
+        if (switchTo)
+        {
+            store.Settings.ActiveListId = l.Id;
+            store.SaveSettings();
+        }
+        RefreshList(switchTo ? null : current?.Id);
+        lblStatus.Text = targets != null ? $"Список «{l.Name}» создан, сетей в нём: {targets.Count}." : $"Список «{l.Name}» создан.";
+    }
+
+    private void ShowListsMenu()
+    {
+        var l = ActiveList();
+        menuListsBtn.Items.Clear();
+        menuListsBtn.Items.Add("Новый список…", null, (_, _) => CreateList(null, true));
+        var rename = menuListsBtn.Items.Add(l == null ? "Переименовать список…" : $"Переименовать «{l.Name}»…", null, (_, _) => RenameActiveList());
+        var delete = menuListsBtn.Items.Add(l == null ? "Удалить список…" : $"Удалить список «{l.Name}»…", null, (_, _) => DeleteActiveList());
+        rename.Enabled = delete.Enabled = l != null;
+        menuListsBtn.Show(btnLists, new Point(0, btnLists.Height));
+    }
+
+    private void RenameActiveList()
+    {
+        var l = ActiveList();
+        if (l == null) return;
+        using var dlg = new TextPromptDialog("Переименовать список", "Новое название:", l.Name,
+            name => store.ListNameTaken(name, l) ? "Список с таким названием уже есть." : null);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        store.RenameList(l, dlg.Value);
+        RefreshList(current?.Id);
+    }
+
+    private void DeleteActiveList()
+    {
+        var l = ActiveList();
+        if (l == null) return;
+        if (MessageBox.Show(this,
+                $"Удалить список «{l.Name}»?\n\nСети останутся в программе и во всех остальных списках: удаляется только сам список.",
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        store.DeleteList(l);
+        RefreshList(null);
+    }
+
     private List<NetworkConfig> CheckedNetworks() =>
         list.CheckedItems.Cast<ListViewItem>().Select(i => (NetworkConfig)i.Tag!).ToList();
 
@@ -837,9 +1060,9 @@ public sealed class NetworksForm : Form
     {
         busy = on;
         btnStart.Enabled = btnPreview.Enabled = btnAnalyze.Enabled = btnOld.Enabled = btnS3Nets.Enabled = btnAdd.Enabled = btnEdit.Enabled =
-            btnDelete.Enabled = btnFresh.Enabled = btnSettings.Enabled = !on;
+            btnDelete.Enabled = btnSettings.Enabled = !on;
         btnStop.Enabled = on;
-        list.Enabled = !on;
+        list.Enabled = cmbList.Enabled = btnLists.Enabled = btnCheckAll.Enabled = btnUncheckAll.Enabled = !on;
         ((Control)tabSettings.Tag!).Enabled = !on && current != null;
     }
 
@@ -1033,10 +1256,10 @@ public sealed class NetworksForm : Form
         return ts.TotalHours >= 1 ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}" : $"{ts.Minutes:00}:{ts.Seconds:00}";
     }
 
-    private async Task StartAsync(RunKind kind)
+    private async Task StartAsync(RunKind kind, IReadOnlyList<NetworkConfig>? only = null)
     {
         if (busy) return;
-        var nets = CheckedNetworks();
+        var nets = only?.ToList() ?? CheckedNetworks();
         if (nets.Count == 0)
         {
             MessageBox.Show(this, "Отметьте галочкой хотя бы одну сеть.", Text);
@@ -1162,6 +1385,8 @@ public sealed class NetworksForm : Form
     {
         var st = store.Settings;
         var b = net.Build;
+        // В режиме «Общий каталог» JSON-файлы сети всегда собираются в один результат (галочки в этом режиме нет)
+        bool combine = b.Combine || (kind != RunKind.Excel && net.Preset == 1);
 
         if (net.Sources.Count == 0)
         {
@@ -1170,7 +1395,7 @@ public sealed class NetworksForm : Form
             return null;
         }
 
-        // 1. Свежесть: дешёвая проверка без скачивания
+        // 1. Актуальность фида: дешёвая проверка без скачивания
         var ages = await ProbeNetworkAsync(net, token);
         freshness[net.Id] = DescribeFreshness(ages);
         UpdateRow(net);
@@ -1181,7 +1406,7 @@ public sealed class NetworksForm : Form
             logProgress.Report("В источниках не найдено файлов (json/xml/yml) — пропускаю.");
             return null;
         }
-        if (b.Combine && kind == RunKind.Excel && ages.Count < 2)
+        if (combine && kind == RunKind.Excel && ages.Count < 2)
         {
             net.LastStatus = "Для объединения нужно 2+ файла";
             logProgress.Report("Для объединения нужно минимум два файла — пропускаю.");
@@ -1268,7 +1493,7 @@ public sealed class NetworksForm : Form
         var items = new List<ConvertOptions>();
 
         // Для JSON объединение работает, когда в сети два и больше файлов; для Excel — как раньше
-        if (rest.Count > 0 && b.Combine && (kind == RunKind.Excel || rest.Count >= 2))
+        if (rest.Count > 0 && combine && (kind == RunKind.Excel || rest.Count >= 2))
         {
             var feeds = rest
                 .Select(x => new FeedSource(x.Path, x.Src.Label ?? SourceTitle(x.Src.Source), x.Src.Region))

@@ -17,6 +17,7 @@ public static partial class Converter
         private sealed class YmlStats
         {
             public int Count, NotPromo, Invalid;
+            public readonly Dictionary<string, int> InvalidBy = new();   // причины ошибок и сколько офферов на каждую
         }
 
         // Читает один YML-файл и вызывает onOffer для каждого подходящего оффера
@@ -49,20 +50,29 @@ public static partial class Converter
                         var o = (XElement)XNode.ReadFrom(reader);   // после чтения reader уже стоит на следующем узле
                         st.Count++;
 
-                        string name = (o.Element("name")?.Value ?? "").Trim();
+                        string name = BuildYmlName(o);
                         string id = (o.Attribute("id")?.Value ?? "").Trim();
 
                         var price = ParseYmlPrice(o.Element("price")?.Value);
                         var oldPrice = ParseYmlPrice(o.Element("oldprice")?.Value);
-                        bool promo = oldPrice.HasValue && oldPrice.Value > 0;
+                        // акция — это когда старая цена больше текущей; oldprice, равный price, скидкой не является
+                        bool promo = price.HasValue && oldPrice.HasValue && oldPrice.Value > price.Value;
 
                         string? picture = FirstPicture(o, shopUrl);
                         // Как в FeedChecker: нужны id, название, цена больше нуля и картинка
-                        if (id.Length == 0 || name.Length == 0 || !(price.HasValue && price.Value > 0) || string.IsNullOrWhiteSpace(picture))
+                        string? bad = id.Length == 0 ? "YML: нет id"
+                                    : name.Length == 0 ? "YML: нет названия (ни name, ни typePrefix/vendor/model)"
+                                    : !(price.HasValue && price.Value > 0) ? "YML: цена не указана или не больше нуля"
+                                    : string.IsNullOrWhiteSpace(picture) ? "YML: нет картинки (picture)"
+                                    : null;
+                        if (bad != null)
+                        {
                             st.Invalid++;
-                        else if (opt.PromoOnly && !promo) st.NotPromo++;       // режим «только акции»: нужен oldprice
+                            st.InvalidBy[bad] = st.InvalidBy.GetValueOrDefault(bad) + 1;
+                        }
+                        else if (opt.PromoOnly && !promo) st.NotPromo++;       // режим «только акции»: нужна скидка (oldprice больше price)
                         else
-                            onOffer(new YmlOffer(id, name, picture, price.Value, promo ? oldPrice : null));
+                            onOffer(new YmlOffer(id, name, picture, price.GetValueOrDefault(), promo ? oldPrice : null));   // цена здесь уже проверена: она есть и больше нуля
 
                         if ((st.Count & 255) == 0)
                         {
@@ -122,11 +132,11 @@ public static partial class Converter
                     }
                     percent.Report(Math.Min(39.9, p * 0.4));   // чтение — первые 40% общей шкалы
                 });
-            if (st.Invalid > 0) CountInvalid("YML", st.Invalid);
+            foreach (var kv in st.InvalidBy) CountInvalid(kv.Key, kv.Value);
 
             if (st.Count == 0) throw new Exception("В файле нет ни одного <offer>. Это точно YML-фид?");
             if (opt.PromoOnly)
-                log.Report($"Только акционные позиции: пропущено без oldprice — {st.NotPromo} из {st.Count}");
+                log.Report($"Только акционные позиции: пропущено без скидки (oldprice должен быть больше price) — {st.NotPromo} из {st.Count}");
 
             foreach (var g in list) g.Offers.TrimExcess();
             return (list, st.Count, geo);
@@ -222,7 +232,7 @@ public static partial class Converter
                         }, ct, p => percent.Report(Math.Min(39.9, (i + p / 100.0) * 40.0 / total)));
 
                         if (st.Count == 0) throw new InvalidDataException("в файле нет офферов");
-                        if (st.Invalid > 0) CountInvalid("YML", st.Invalid);
+                        foreach (var kv in st.InvalidBy) CountInvalid(kv.Key, kv.Value);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -308,7 +318,7 @@ public static partial class Converter
                 }
             }
             if (opt.PromoOnly)
-                log.Report($"Только акционные позиции: пропущено без oldprice / price_old — {totalNotPromo} из {totalOffers}");
+                log.Report($"Только акционные позиции: пропущено без скидки (старая цена должна быть больше текущей) — {totalNotPromo} из {totalOffers}");
             if (totalDupShops > 0)
                 log.Report($"Повторяющихся магазинов пропущено: {totalDupShops} (офферов в них: {totalSkipped}). " +
                            "Каждый магазин и каждый товар учтены один раз.");
@@ -324,6 +334,32 @@ public static partial class Converter
         }
 
         // Первая непустая картинка оффера (в YML их может быть несколько)
+        // Название оффера: <name>. У офферов type="vendor.model" его нет — по спецификации YML название складывается
+        // из typePrefix, vendor и model. Часть, которая уже входит в другую (например, производитель внутри модели), не повторяется.
+        private static string BuildYmlName(XElement o)
+        {
+            string name = (o.Element("name")?.Value ?? "").Trim();
+            if (name.Length > 0) return name;
+
+            var parts = new List<string>();
+            foreach (var tag in new[] { "typePrefix", "vendor", "model" })
+            {
+                string v = (o.Element(tag)?.Value ?? "").Trim();
+                if (v.Length > 0) parts.Add(v);
+            }
+            var keep = new List<string>();
+            for (int i = 0; i < parts.Count; i++)
+            {
+                bool covered = false;
+                for (int j = 0; j < parts.Count && !covered; j++)
+                    if (j != i && parts[j].Contains(parts[i], StringComparison.OrdinalIgnoreCase)
+                        && (parts[j].Length > parts[i].Length || j < i))
+                        covered = true;
+                if (!covered) keep.Add(parts[i]);
+            }
+            return string.Join(" ", keep);
+        }
+
         private static string? FirstPicture(XElement offer, string? shopUrl)
         {
             foreach (var pic in offer.Elements("picture"))

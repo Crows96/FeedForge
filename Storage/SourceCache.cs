@@ -1,12 +1,17 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace FeedForge;
 
-/// <summary>Результат лёгкой проверки источника: без скачивания тела файла.</summary>
-public sealed record SourceProbe(DateTimeOffset? LastModified, long? Size, string? Error)
+/// <summary>
+/// Результат лёгкой проверки источника: без скачивания тела файла.
+/// ContentDate — дата из самого файла (YML: &lt;yml_catalog date="…"&gt;), нужна, когда сервер не отдаёт заголовок Last-Modified.
+/// </summary>
+public sealed record SourceProbe(DateTimeOffset? LastModified, long? Size, string? Error, DateTimeOffset? ContentDate = null)
 {
     public bool Ok => Error == null;
 }
@@ -139,14 +144,21 @@ public sealed class SourceCache
             using (var r = await Http.SendAsync(head, HttpCompletionOption.ResponseHeadersRead, cts.Token))
             {
                 if (r.IsSuccessStatusCode)
-                    return new SourceProbe(r.Content.Headers.LastModified, r.Content.Headers.ContentLength, null);
+                {
+                    var lm = r.Content.Headers.LastModified;
+                    // динамические фиды Last-Modified не отдают — тогда смотрим дату внутри файла
+                    return new SourceProbe(lm, r.Content.Headers.ContentLength, null,
+                                           lm == null ? await ReadFeedDateAsync(source, cts.Token) : null);
+                }
             }
 
             // часть серверов не отвечает на HEAD: читаем только заголовки обычного GET
             using var get = new HttpRequestMessage(HttpMethod.Get, source);
             using var r2 = await Http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (!r2.IsSuccessStatusCode) return new SourceProbe(null, null, $"HTTP {(int)r2.StatusCode}");
-            return new SourceProbe(r2.Content.Headers.LastModified, r2.Content.Headers.ContentLength, null);
+            var lm2 = r2.Content.Headers.LastModified;
+            return new SourceProbe(lm2, r2.Content.Headers.ContentLength, null,
+                                   lm2 == null ? await ReadFeedDateAsync(source, cts.Token) : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -155,6 +167,42 @@ public sealed class SourceCache
         catch (Exception ex)
         {
             return new SourceProbe(null, null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Дата формирования YML из атрибута date у yml_catalog: читаем только начало файла (первые 8 КБ).
+    /// Дата без часового пояса считается временем в поясе из настроек программы. Не нашли — null.
+    /// </summary>
+    private async Task<DateTimeOffset?> ReadFeedDateAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 8191);   // сервер может проигнорировать — тогда прочитаем начало и оборвём
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            var buf = new byte[8192];
+            int total = 0, n;
+            while (total < buf.Length && (n = await stream.ReadAsync(buf.AsMemory(total, buf.Length - total), ct)) > 0) total += n;
+
+            var m = Regex.Match(Encoding.UTF8.GetString(buf, 0, total),
+                                @"<yml_catalog\b[^>]*?\bdate\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            if (!DateTime.TryParse(m.Groups[1].Value.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt))
+                return null;
+            return dt.Kind == DateTimeKind.Unspecified
+                ? new DateTimeOffset(dt, TimeSpan.FromHours(settings.TimezoneHours))
+                : new DateTimeOffset(dt);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
         }
     }
 

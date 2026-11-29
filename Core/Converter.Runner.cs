@@ -46,10 +46,11 @@ public static partial class Converter
         // может быть выбран для одного из них и не попасть в список другого)
         private Dictionary<int, HashSet<ulong>>? lastChosen;
         private static readonly HashSet<ulong> NoOffers = new();
-        // Офферы с ошибками по правилам FeedChecker (нет обязательного ключа) в обработку не берутся
+        // Офферы без обязательного ключа в обработку не берутся. url не обязателен: фиды без него собираются,
+        // а в результат url просто не попадает (офферы записываются как в источнике)
         private int invalidTotal;
         private readonly Dictionary<string, int> invalidBy = new();
-        private static readonly string[] RequiredKeys = { "description", "id", "image", "url", "price_new" };
+        private static readonly string[] RequiredKeys = { "description", "id", "image", "price_new" };
 
         // Первый обязательный ключ, которого нет или он пустой (число или непустая строка считаются заполненными)
         private static string? FirstMissingRequiredKey(JsonElement o)
