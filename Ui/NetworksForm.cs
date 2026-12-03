@@ -13,37 +13,45 @@ public sealed class NetworksForm : Form
     private bool applying;
     private bool busy;
     private NetworkConfig? current;
+    private FlowLayoutPanel? rowTypePrefix;
+    private string? formatShownFor;
+    private SettingsCard? cardRussia;
+    private readonly Label lblFormat = new() { AutoSize = true, ForeColor = Color.FromArgb(110, 110, 110), Margin = new Padding(3, 0, 3, 2), Visible = false };
+    private readonly CheckBox chkShowAll = new() { Text = "Показать все настройки", AutoSize = true, Visible = false };
     private RecodeOptions recode = RecodeOptions.Default;
     private readonly Dictionary<string, string> freshness = new();
 
     // ---- верхняя панель
-    private readonly Button btnStart = new() { Text = "▶ Старт", AutoSize = true };
-    private readonly Button btnStop = new() { Text = "■ Стоп", AutoSize = true, Enabled = false };
-    private readonly Button btnAdd = new() { Text = "+ Сеть...", AutoSize = true };
-    private readonly Button btnEdit = new() { Text = "Изменить...", AutoSize = true };
-    private readonly Button btnDelete = new() { Text = "Удалить", AutoSize = true };
-    private readonly Button btnSettings = new() { Text = "Настройки...", AutoSize = true };
-    private readonly Button btnOld = new() { Text = "JSON → Excel", AutoSize = true };
-    private readonly Button btnPreview = new() { Text = "Предрасчёт", AutoSize = true };
-    private readonly Button btnAnalyze = new() { Text = "Анализ сети", AutoSize = true };
+    private readonly ToolButton btnStart = new() { Text = "Старт", Glyph = "\uE768", Fallback = "▶ ", Primary = true };
+    private readonly ToolButton btnStop = new() { Text = "Стоп", Glyph = "\uE71A", Fallback = "■ ", Enabled = false };
+    private readonly ToolButton btnAdd = new() { Text = "Сеть", Glyph = "\uE710", Fallback = "+ " };
+    private readonly ToolButton btnEdit = new() { Text = "Изменить", Glyph = "\uE70F" };
+    private readonly ToolButton btnDelete = new() { Text = "Удалить", Glyph = "\uE74D" };
+    private readonly ToolButton btnSettings = new() { Text = "Настройки", Glyph = "\uE713" };
+    private readonly ToolButton btnOld = new() { Text = "JSON → Excel", Glyph = "\uE80A", Fallback = "▦ " };
+    private readonly ToolButton btnPreview = new() { Text = "Предрасчёт", Glyph = "\uE8EF", Fallback = "∑ " };
+    private readonly ToolButton btnAnalyze = new() { Text = "Анализ сети", Glyph = "\uE721", Fallback = "⌕ " };
 
     /// <summary>Json — собрать сокращённый JSON; Preview — только посчитать, что получится; Excel — выгрузка в Excel с картинками (локально).</summary>
     private enum RunKind { Json, Excel, Preview, Analyze }
-    private readonly Button btnS3Nets = new() { Text = "Сети из S3...", AutoSize = true };
+    private readonly ToolButton btnS3Nets = new() { Text = "Сети из S3", Glyph = "\uE753", Fallback = "↓ " };
     private readonly SplitContainer split = new();
 
     // ---- список
     private readonly ListView list = new()
     {
         View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, MultiSelect = false,
-        Dock = DockStyle.Fill, GridLines = true
+        Dock = DockStyle.Fill, GridLines = false, ShowItemToolTips = true
     };
 
     // ---- списки сетей
     private readonly ComboBox cmbList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
-    private readonly Button btnLists = new() { Text = "Списки ▾", AutoSize = true };
-    private readonly Button btnCheckAll = new() { Text = "Отметить все", AutoSize = true };
-    private readonly Button btnUncheckAll = new() { Text = "Снять все", AutoSize = true };
+    private readonly ToolButton btnLists = new() { Glyph = "\uE712", Fallback = "…" };
+    private CheckState allState = CheckState.Unchecked;   // состояние общей галочки в шапке таблицы
+    private readonly Label lblEmpty = new() { AutoSize = false, TextAlign = ContentAlignment.TopCenter, ForeColor = SystemColors.GrayText, Visible = false };
+    private readonly ToolTip tips = new() { InitialDelay = 500, ShowAlways = true };
+    private readonly Panel bottomPanel = new() { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(6, 4, 6, 4) };
+    private readonly Panel progressRowPanel = new() { Dock = DockStyle.Top, Height = 26, Visible = false };
     private readonly ContextMenuStrip menuNet = new();
     private readonly ContextMenuStrip menuListsBtn = new();
 
@@ -84,20 +92,37 @@ public sealed class NetworksForm : Form
     private readonly CheckBox chkSpreadOff = new() { Text = "Не проверять разброс цен (у каждого каталога своя цена)", AutoSize = true };
     private readonly NumericUpDown numCatalogDays = new() { Minimum = 0, Maximum = 60, Width = 70 };
     private readonly NumericUpDown numYmlDays = new() { Minimum = 1, Maximum = 60, Width = 70 };
+    private readonly NumericUpDown numStaleNet = new() { Minimum = 0, Maximum = 365, Width = 70 };
+    private readonly Label lblStaleNetHint = new() { AutoSize = true };
     private readonly TextBox txtYmlConditions = new()
     {
         Multiline = true, Width = 460, Height = 62, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Пусто — стандартный текст условий"
     };
     private readonly ComboBox cmbPrice = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+    private readonly ComboBox cmbTypePrefix = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
     private readonly CheckBox chkShop = new() { Text = "Фильтр по охвату магазинов, не менее %:", AutoSize = true };
     private readonly NumericUpDown numShop = new() { Minimum = 1, Maximum = 100, Width = 70 };
     private readonly ComboBox cmbGeo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 440 };
     private readonly CheckBox chkSubject = new() { Text = "Регион — субъект РФ (область, край, республика) по справочнику", AutoSize = true };
     private readonly CheckBox chkPromo = new() { Text = "Только акционные офферы (с ключом price_old)", AutoSize = true };
     private readonly CheckBox chkMerge = new() { Text = "Собирать только уникальные товары", AutoSize = true };
+    private FlowLayoutPanel? settingsPanel;
+    private SettingsCard? cardS3, cardGeo;
+    private readonly List<SettingsCard> cards = new();
     private FlowLayoutPanel? rowCatalogDays;   // строка «Срок действия каталогов» (в общем каталоге скрыта)
     private readonly CheckBox chkCombine = new() { Text = "Объединить файлы сети в один результат", AutoSize = true };
-    private readonly CheckBox chkRepeats = new() { Text = "Один товар может быть в разных каталогах (иначе — только в одном)", AutoSize = true };
+    private readonly Label lblCombineHint = new()
+    {
+        AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(22, 0, 3, 6)
+    };
+    private readonly CheckBox chkRepeats = new() { Text = "Разрешить повторы товара в разных каталогах", AutoSize = true };
+    private readonly Label lblRepeatsHint = new()
+    {
+        AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(22, 0, 3, 6),
+        Text = "Включено: товар попадает в каждый каталог (магазин или регион), где он есть, — например, одно и то же молоко в каталогах разных магазинов. " +
+               "Выключено: товар остаётся только в одном каталоге, где пока меньше всего офферов, и лимит тратится на разные товары; " +
+               "но тогда режим «Как в исходных файлах» уже не сохраняет исходное разбиение по каталогам."
+    };
     private readonly CheckBox chkUpload = new() { Text = "Загружать JSON на S3 (исходящее подключение)", AutoSize = true };
     private readonly CheckBox chkExcludeSmall = new() { Text = "Исключать офферы с картинкой меньше 400 px (иначе остаются как есть)", AutoSize = true };
     private readonly TabPage tabHistory = new("История");
@@ -117,7 +142,7 @@ public sealed class NetworksForm : Form
     private readonly ProgressBar progress = new() { Dock = DockStyle.Fill, Minimum = 0, Maximum = 1000, Style = ProgressBarStyle.Continuous };   // 1000 делений = точность 0,1%
     private readonly Label lblPercent = new() { Dock = DockStyle.Right, Width = 84, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 11F, FontStyle.Bold) };
     private readonly Label lblStatus = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-    private readonly Label lblTimes = new() { Dock = DockStyle.Bottom, Height = 20, TextAlign = ContentAlignment.MiddleLeft, ForeColor = SystemColors.GrayText };
+    private readonly Label lblTimes = new() { Dock = DockStyle.Bottom, Height = 20, TextAlign = ContentAlignment.MiddleLeft, ForeColor = SystemColors.GrayText, Visible = false };
     private readonly System.Windows.Forms.Timer progressTimer = new() { Interval = 250 };
     private System.Diagnostics.Stopwatch? runWatch;
     private double overallPercent, smoothedTotalSec;          // общий прогресс 0–100 и сглаженная оценка полного времени
@@ -125,6 +150,7 @@ public sealed class NetworksForm : Form
 
     public NetworksForm()
     {
+        Icon = AppIcon.Get();
         store = AppStorage.Load();
         cache = new SourceCache(store.Settings.CacheDir, store.Settings);
 
@@ -149,9 +175,12 @@ public sealed class NetworksForm : Form
             {
                 split.Panel1MinSize = 360;
                 split.Panel2MinSize = 480;
-                split.SplitterDistance = Math.Clamp((int)(split.Width * 0.42), 360, Math.Max(360, split.Width - 480));
+                split.SplitterDistance = Math.Clamp((int)(split.Width * 0.47), 360, Math.Max(360, split.Width - 480));
             }
             catch { }
+            FitColumns();
+            UpdateEmptyHint();
+            ApplyCardWidths();
             if (store.Warning != null) MessageBox.Show(this, store.Warning, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         };
     }
@@ -167,6 +196,7 @@ public sealed class NetworksForm : Form
             "Свои настройки (расширенные)"
         });
         cmbPrice.Items.AddRange(new object[] { "Минимальная", "Максимальная", "Средняя", "Медиана" });
+        cmbTypePrefix.Items.AddRange(new object[] { "Авто — убирать, если это категория магазина", "Всегда добавлять", "Никогда не добавлять" });
         // для JSON: отдельных файлов по регионам и магазинам не бывает, их выбор — в окне настроек Excel
         // порядок пунктов: 0 → RegionMode.Ignore, 1 → AllRegions, 2 → RegionsMerged (см. GeoToIndex / IndexToGeo)
         cmbGeo.Items.AddRange(new object[]
@@ -207,60 +237,89 @@ public sealed class NetworksForm : Form
     {
         // колонки списка
         list.Columns.Add("Сеть", 190);
-        list.Columns.Add("Источников", 80);
-        list.Columns.Add("Актуальность фида", 150);
-        list.Columns.Add("Запуск", 105);
-        list.Columns.Add("Статус", 200);
-        list.Columns.Add("Списки", 150);
+        list.Columns.Add("Источников", 90);
+        list.Columns.Add("Актуальность", 120);
+        list.Columns.Add("Последний запуск", 120);
+        list.Columns.Add("Списки", 100);
+        list.SmallImageList = new ImageList { ImageSize = new Size(1, 26) };   // выше строки: удобнее читать и попадать мышью
+        list.Controls.Add(lblEmpty);
 
-        // вкладка «Настройки»
+        // Шапку (с общей галочкой слева от «Сеть») и ячейки таблицы рисуем сами: так выбранная строка получает мягкую подсветку
+        list.OwnerDraw = true;
+        list.DrawColumnHeader += DrawListHeader;
+        list.DrawItem += (_, e) => e.DrawDefault = false;   // всё рисуется в DrawListSubItem
+        list.DrawSubItem += DrawListSubItem;
+        list.ColumnClick += (_, e) =>
+        {
+            // щелчок по галочке в шапке отмечает все сети или снимает отметки
+            if (e.Column == 0 && list.PointToClient(Cursor.Position).X <= 30) SetAllChecked(allState != CheckState.Checked);
+        };
+        typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.SetValue(list, true);   // без мерцания при перерисовке
+
+        // вкладка «Настройки»: карточки
         var settings = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            AutoScroll = true, Padding = new Padding(10)
+            AutoScroll = true, Padding = new Padding(12), BackColor = Color.FromArgb(246, 246, 246)
         };
+        settingsPanel = settings;
+        lblSlug.Margin = new Padding(3, 0, 3, 8);
         settings.Controls.Add(lblSlug);
 
-        settings.Controls.Add(Hdr("Как собирать результат"));
-        settings.Controls.Add(cmbPreset);
-        settings.Controls.Add(lblPresetHint);
-        settings.Controls.Add(chkPromo);
-        settings.Controls.Add(chkPreferPromo);
-        settings.Controls.Add(chkCombine);
         rowCatalogDays = Row(Lbl("Срок действия каталогов, дней:"), numCatalogDays, Lbl("(0 — как в файле; иначе date_end = date_start + N)"));
-        settings.Controls.Add(rowCatalogDays);
+        var cardMode = new SettingsCard("Режим сборки");
+        rowTypePrefix = Row(Lbl("YML: typePrefix в названии:"), cmbTypePrefix);
+        chkShowAll.CheckedChanged += (_, _) => ApplyFormatVisibility();
+        chkCombine.CheckedChanged += (_, _) => UpdateCombineHint();
+        cardMode.AddContent(lblFormat, chkShowAll, cmbPreset, lblPresetHint, chkCombine, lblCombineHint, rowCatalogDays, rowTypePrefix,
+            Row(Lbl("Если фид старый:"), cmbStale),
+            Row(Lbl("Считать фид старым через, дн.:"), numStaleNet, lblStaleNetHint));
+        settings.Controls.Add(cardMode);
 
         // Отбор по цене и охвату: виден в режимах «Общий каталог» и «Свои настройки»
-        selPanel.Controls.Add(Hdr("Цена и охват"));
-        selPanel.Controls.Add(Row(Lbl("Макс. разброс цен, %:"), numSpread, Lbl("  Цена:"), cmbPrice));
-        selPanel.Controls.Add(chkSpreadOff);
-        selPanel.Controls.Add(Row(chkShop, numShop));
-        selPanel.Controls.Add(Hdr("Каталог «Россия», создаваемый программой (общий каталог и YML-фиды)"));
-        selPanel.Controls.Add(Row(Lbl("Срок действия, дней:"), numYmlDays));
-        selPanel.Controls.Add(Row(Lbl("Условия:"), txtYmlConditions));
+        var cardPrice = new SettingsCard("Цена и охват");
+        cardPrice.AddContent(
+            Row(Lbl("Макс. разброс цен, %:"), numSpread, Lbl("  Цена:"), cmbPrice),
+            chkSpreadOff,
+            Row(chkShop, numShop));
+        cardRussia = new SettingsCard("Каталог «Россия»");
+        cardRussia.AddContent(
+            new Label
+            {
+                Text = "Каталог, который программа создаёт сама: для режима «Общий каталог» и для YML-фидов.",
+                AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 0, 3, 8)
+            },
+            Row(Lbl("Срок действия, дней:"), numYmlDays),
+            Row(Lbl("Условия:"), txtYmlConditions));
+        selPanel.Controls.Add(cardPrice);
+        selPanel.Controls.Add(cardRussia);
         settings.Controls.Add(selPanel);
 
-        settings.Controls.Add(Hdr("Лимит офферов в JSON"));
-        settings.Controls.Add(Row(Lbl("Лимит:"), numLimit, Lbl("(0 — без лимита)")));
-        settings.Controls.Add(Row(Lbl("Применять:"), cmbLimitMode));
-        settings.Controls.Add(chkRepeats);
+        var cardLimit = new SettingsCard("Акции и лимит");
+        cardLimit.AddContent(
+            chkPromo,
+            chkPreferPromo,
+            Row(Lbl("Лимит офферов в JSON:"), numLimit, Lbl("(0 — без лимита)")),
+            Row(Lbl("Применять:"), cmbLimitMode),
+            chkRepeats,
+            lblRepeatsHint);
+        settings.Controls.Add(cardLimit);
 
-        settings.Controls.Add(Hdr("Выгрузка на S3"));
-        settings.Controls.Add(chkUpload);
-        settings.Controls.Add(chkImagesS3);
-        settings.Controls.Add(chkExcludeSmall);
-        settings.Controls.Add(Row(btnRecode, lblRecode));
-
+        cardS3 = new SettingsCard("Выгрузка на S3 и картинки", collapsible: true, expanded: false);
+        cardS3.AddContent(chkUpload, chkImagesS3, chkExcludeSmall, Row(btnRecode, lblRecode));
+        settings.Controls.Add(cardS3);
 
         // Расширенные настройки: видны только в режиме «Свои настройки»
-        advPanel.Controls.Add(Hdr("Гео и объединение товаров"));
-        advPanel.Controls.Add(Row(Lbl("Гео в JSON:"), cmbGeo));
-        advPanel.Controls.Add(chkSubject);
-        advPanel.Controls.Add(chkMerge);
-
-        advPanel.Controls.Add(Hdr("Запуск"));
-        advPanel.Controls.Add(Row(Lbl("Если фид старый:"), cmbStale));
+        cardGeo = new SettingsCard("Гео и товары", collapsible: true, expanded: false);
+        cardGeo.AddContent(Row(Lbl("Гео в JSON:"), cmbGeo), chkSubject, chkMerge);
+        advPanel.Controls.Add(cardGeo);
         settings.Controls.Add(advPanel);
+
+        cards.AddRange(new[] { cardMode, cardPrice, cardRussia, cardLimit, cardS3, cardGeo });
+        settings.Resize += (_, _) => ApplyCardWidths();
+        settings.ClientSizeChanged += (_, _) => ApplyCardWidths();   // в том числе когда появилась вертикальная прокрутка
+        tabSettings.BackColor = settings.BackColor;
         tabSettings.Controls.Add(settings);
         tabSettings.Tag = settings;
 
@@ -293,35 +352,45 @@ public sealed class NetworksForm : Form
 
         split.Dock = DockStyle.Fill;
         split.Orientation = Orientation.Vertical;
-        var listHeader = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(2, 4, 2, 2) };
-        listHeader.Controls.Add(new Label { Text = "Список:", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
-        listHeader.Controls.Add(cmbList);
-        listHeader.Controls.Add(btnLists);
-        listHeader.Controls.Add(btnCheckAll);
-        listHeader.Controls.Add(btnUncheckAll);
+        split.SplitterWidth = 5;
+        split.TabStop = false;   // без рамки фокуса на разделителе
+        var listHeader = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Padding = new Padding(6, 6, 6, 4) };
+        listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        cmbList.Dock = DockStyle.Fill;
+        cmbList.Margin = new Padding(4, 3, 4, 3);
+        btnLists.Height = 26;
+        listHeader.Controls.Add(cmbList, 0, 0);
+        listHeader.Controls.Add(btnLists, 1, 0);
         split.Panel1.Controls.Add(list);
         split.Panel1.Controls.Add(listHeader);
         split.Panel2.Controls.Add(tabs);
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6) };
-        foreach (var b in new[] { btnStart, btnStop, btnPreview, btnAnalyze, btnAdd, btnS3Nets, btnEdit, btnDelete, btnSettings, btnOld })
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6, 6, 6, 2) };
+        Control Sep() => new Panel { Width = 1, Height = 20, BackColor = Color.FromArgb(205, 205, 205), Margin = new Padding(6, 4, 6, 4) };
+        // группы: запуск | расчёты | сети | настройки
+        foreach (var c in new Control[] { btnStart, btnStop, Sep(), btnPreview, btnAnalyze, btnOld, Sep(), btnAdd, btnS3Nets, Sep(), btnEdit, btnDelete, Sep(), btnSettings })
         {
-            b.Margin = new Padding(3, 3, 9, 3);
-            top.Controls.Add(b);
+            if (c is ToolButton) c.Margin = new Padding(1, 2, 1, 2);
+            top.Controls.Add(c);
         }
+        tips.SetToolTip(btnStart, "Собрать JSON и загрузить на S3 для отмеченных сетей");
+        tips.SetToolTip(btnStop, "Остановить текущую обработку");
+        tips.SetToolTip(btnPreview, "Посчитать результат при текущих настройках, ничего не записывая");
+        tips.SetToolTip(btnAnalyze, "Прочитать фиды и подсказать настройки для сети");
+        tips.SetToolTip(btnOld, "Выгрузить Excel с картинками (локально)");
+        tips.SetToolTip(btnLists, "Списки сетей: создать, переименовать, удалить");
 
-        var progressRow = new Panel { Dock = DockStyle.Top, Height = 26 };
-        progressRow.Controls.Add(progress);      // заполняет всё, кроме процента справа
-        progressRow.Controls.Add(lblPercent);
+        progressRowPanel.Controls.Add(progress);   // заполняет всё, кроме процента справа
+        progressRowPanel.Controls.Add(lblPercent);
 
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 80, Padding = new Padding(6, 4, 6, 4) };
-        bottom.Controls.Add(lblStatus);          // сеть и текущий этап
-        bottom.Controls.Add(lblTimes);           // прошло / осталось / во сколько закончится
-        bottom.Controls.Add(progressRow);
+        bottomPanel.Controls.Add(lblStatus);       // сеть и текущий этап
+        bottomPanel.Controls.Add(lblTimes);        // прошло / осталось / во сколько закончится
+        bottomPanel.Controls.Add(progressRowPanel);
 
         // порядок: сначала заполняющий элемент, потом нижняя и верхняя панели
         Controls.Add(split);
-        Controls.Add(bottom);
+        Controls.Add(bottomPanel);
         Controls.Add(top);
     }
 
@@ -347,18 +416,18 @@ public sealed class NetworksForm : Form
             if (applying || e.Item.Tag is not NetworkConfig n) return;
             n.Enabled = e.Item.Checked;
             store.SaveNetwork(n);
+            UpdateCheckAll();
         };
         list.DoubleClick += (_, _) => EditNetwork();
         list.ContextMenuStrip = menuNet;
         menuNet.Opening += BuildNetworkMenu;
         cmbList.SelectedIndexChanged += (_, _) => ListChanged();
         btnLists.Click += (_, _) => ShowListsMenu();
-        btnCheckAll.Click += (_, _) => SetAllChecked(true);
-        btnUncheckAll.Click += (_, _) => SetAllChecked(false);
+        list.Resize += (_, _) => { FitColumns(); UpdateEmptyHint(); };
 
-        foreach (var c in new Control[] { numSpread, numShop, numLimit, numYmlDays, numCatalogDays })
+        foreach (var c in new Control[] { numSpread, numShop, numLimit, numYmlDays, numCatalogDays, numStaleNet })
             ((NumericUpDown)c).ValueChanged += (_, _) => SettingChanged();
-        foreach (var c in new[] { cmbPrice, cmbGeo, cmbLimitMode, cmbStale })
+        foreach (var c in new[] { cmbPrice, cmbGeo, cmbLimitMode, cmbStale, cmbTypePrefix })
             c.SelectedIndexChanged += (_, _) => SettingChanged();
         txtYmlConditions.TextChanged += (_, _) => SettingChanged();
         cmbPreset.SelectedIndexChanged += (_, _) => PresetChanged();
@@ -373,6 +442,168 @@ public sealed class NetworksForm : Form
             else
                 cts?.Cancel();
         };
+    }
+
+    // ================================================================== карточки настроек и галочка «все сети»
+
+    private void ApplyCardWidths()
+    {
+        if (settingsPanel == null) return;
+        int w = Math.Max(320, settingsPanel.ClientSize.Width - settingsPanel.Padding.Horizontal - 2);
+        foreach (var c in cards) c.SetWidth(w);
+        lblSlug.MaximumSize = new Size(w, 0);   // длинная строка с папками переносится, а не растягивает панель
+    }
+
+    /// <summary>Сводка в заголовке свёрнутых карточек: чтобы не открывать их ради одного взгляда.</summary>
+    private void UpdateCardSummaries()
+    {
+        string upload = chkUpload.Checked ? "да" : "нет";
+        string images = chkImagesS3.Checked ? "да" : "нет";
+        if (cardS3 != null) cardS3.Summary = "JSON на S3: " + upload + " · сжатие картинок: " + images;
+
+        string geo = cmbGeo.SelectedIndex == 1 ? "во всех регионах" : cmbGeo.SelectedIndex == 2 ? "по регионам" : "не разбивать";
+        string unique = chkMerge.Checked ? "да" : "нет";
+        if (cardGeo != null) cardGeo.Summary = "гео: " + geo + " · уникальные: " + unique;
+    }
+
+    // Подсветка выбранной строки: светло-голубой фон и обычный тёмный текст (цветные статусы на нём читаются)
+    private static readonly Color SelectedRowBack = Color.FromArgb(218, 232, 247);
+
+    /// <summary>Ячейка таблицы сетей: фон (с подсветкой выбранной строки), галочка в первой колонке и текст своим цветом.</summary>
+    private void DrawListSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        if (e.Item == null || e.SubItem == null || e.Graphics == null) return;
+        var g = e.Graphics;
+        var row = e.Item.GetBounds(ItemBoundsPortion.Entire);
+        Rectangle cell = e.ColumnIndex == 0
+            ? new Rectangle(row.Left, row.Top, list.Columns[0].Width, row.Height)
+            : e.Bounds;
+
+        using (var back = new SolidBrush(e.Item.Selected ? SelectedRowBack : list.BackColor))
+            g.FillRectangle(back, cell);
+
+        Rectangle textRect;
+        if (e.ColumnIndex == 0)
+        {
+            // галочка стоит в области слева от значка строки, по центру
+            var state = e.Item.Checked ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal
+                                       : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal;
+            var glyph = CheckBoxRenderer.GetGlyphSize(g, state);
+            int checkArea = e.Item.GetBounds(ItemBoundsPortion.Icon).Left - cell.Left;
+            if (checkArea < glyph.Width) checkArea = glyph.Width + 8;
+            CheckBoxRenderer.DrawCheckBox(g, new Point(cell.Left + (checkArea - glyph.Width) / 2, cell.Top + (cell.Height - glyph.Height) / 2), state);
+
+            var label = e.Item.GetBounds(ItemBoundsPortion.Label);
+            textRect = new Rectangle(label.Left + 2, cell.Top, Math.Max(0, cell.Right - label.Left - 4), cell.Height);
+        }
+        else
+        {
+            textRect = new Rectangle(cell.Left + 6, cell.Top, Math.Max(0, cell.Width - 8), cell.Height);
+        }
+
+        TextRenderer.DrawText(g, e.SubItem.Text, e.SubItem.Font, textRect, e.SubItem.ForeColor,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+    }
+
+    /// <summary>Шапка таблицы: слева от названия колонки «Сеть» стоит общая галочка.</summary>
+    private void DrawListHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        e.DrawBackground();
+        var b = e.Bounds;
+        int x = b.Left + 6;
+        if (e.ColumnIndex == 0)
+        {
+            var state = allState == CheckState.Checked ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal
+                      : allState == CheckState.Indeterminate ? System.Windows.Forms.VisualStyles.CheckBoxState.MixedNormal
+                      : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal;
+            var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, state);
+            CheckBoxRenderer.DrawCheckBox(e.Graphics, new Point(b.Left + 4, b.Top + (b.Height - glyph.Height) / 2), state);
+            x = b.Left + 4 + glyph.Width + 5;
+        }
+        var textRect = new Rectangle(x, b.Top, Math.Max(0, b.Right - x - 2), b.Height);
+        TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", list.Font, textRect, SystemColors.ControlText,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    // ================================================================== вид таблицы сетей и нижней панели
+
+    /// <summary>Нижняя панель: в покое тонкая строка состояния, во время работы — ещё и прогресс.</summary>
+    private void ShowProgressArea(bool show)
+    {
+        progressRowPanel.Visible = lblTimes.Visible = show;
+        bottomPanel.Height = show ? 80 : 34;
+    }
+
+    /// <summary>Колонка «Сеть» занимает всё свободное место, остальные — фиксированной ширины.</summary>
+    private void FitColumns()
+    {
+        if (list.Columns.Count < 5) return;
+        list.Columns[4].Width = ActiveList() == null ? 100 : 0;   // «Списки» нужны только в режиме «Все сети»
+        int fixedWidth = list.Columns[1].Width + list.Columns[2].Width + list.Columns[3].Width + list.Columns[4].Width;
+        list.Columns[0].Width = Math.Max(120, list.ClientSize.Width - fixedWidth - 6);   // запас, чтобы не появлялась горизонтальная прокрутка
+    }
+
+    /// <summary>Подсказка вместо пустой таблицы.</summary>
+    private void UpdateEmptyHint()
+    {
+        bool empty = list.Items.Count == 0;
+        lblEmpty.Visible = empty;
+        if (!empty) return;
+        lblEmpty.Text = store.Networks.Count == 0
+            ? "Сетей пока нет.\nНажмите «Сеть», чтобы добавить первую."
+            : ActiveList() is { } l
+                ? $"В списке «{l.Name}» пока нет сетей.\nВ режиме «Все сети» нажмите на сеть правой кнопкой\nи выберите «Добавить в список»."
+                : "Сетей пока нет.";
+        lblEmpty.SetBounds(12, 46, Math.Max(100, list.ClientSize.Width - 24), 90);
+    }
+
+    /// <summary>Общая галочка над таблицей: отмечено всё, ничего или часть (промежуточное состояние).</summary>
+    private void UpdateCheckAll()
+    {
+        int total = list.Items.Count, on = list.CheckedItems.Count;
+        var state = total == 0 || on == 0 ? CheckState.Unchecked : on == total ? CheckState.Checked : CheckState.Indeterminate;
+        if (state == allState) return;
+        allState = state;
+        list.Refresh();   // перерисовать шапку
+    }
+
+    /// <summary>Последний запуск одной колонкой: значок результата и дата, цвет по результату.</summary>
+    private (string Text, Color Color) RunCell(NetworkConfig n)
+    {
+        string s = n.LastStatus ?? "";
+        string date = FormatRun(n);
+        if (s.Length == 0) return (date, SystemColors.WindowText);
+        // предрасчёт и анализ ничего не собирают: показываем дату последнего настоящего запуска без значка результата
+        if (s.StartsWith("Анализ") || s.StartsWith("Предрасчёт"))
+            return (date.Length > 0 ? date : "нет запусков", SystemColors.GrayText);
+        bool ok = s == "OK";
+        bool err = s.StartsWith("Ошибка");
+        string icon = ok ? "✓" : err ? "✕" : "⚠";
+        Color color = ok ? Color.FromArgb(22, 128, 61) : err ? Color.FromArgb(190, 30, 45) : Color.FromArgb(180, 100, 0);
+        string text = date.Length > 0 ? date : (s.Length > 20 ? s[..20] + "…" : s);
+        return ($"{icon} {text}", color);
+    }
+
+    private void SetSub(ListViewItem item, int index, string text, Color color)
+    {
+        while (item.SubItems.Count <= index) item.SubItems.Add("");
+        item.SubItems[index].Text = text;
+        item.SubItems[index].ForeColor = color;
+    }
+
+    private void SetRowCells(ListViewItem item, NetworkConfig n)
+    {
+        item.UseItemStyleForSubItems = false;
+        item.Text = n.Name;
+        SetSub(item, 1, n.Sources.Count.ToString(), SystemColors.GrayText);
+        string fresh = freshness.TryGetValue(n.Id, out var f) ? f : "";
+        SetSub(item, 2, fresh, fresh.StartsWith("старый") ? Color.FromArgb(180, 100, 0) : fresh == "дата неизвестна" ? SystemColors.GrayText : SystemColors.WindowText);
+        var (runText, runColor) = RunCell(n);
+        SetSub(item, 3, runText, runColor);
+        SetSub(item, 4, ListNames(n), SystemColors.GrayText);
+        string s = n.LastStatus ?? "";
+        string date = FormatRun(n);
+        item.ToolTipText = s.Length == 0 && date.Length == 0 ? "" : $"{(s.Length > 0 ? s : "Запусков ещё не было")}{(date.Length > 0 ? $"\nПоследний запуск: {date}" : "")}";
     }
 
     // ================================================================== список и панель настроек
@@ -391,11 +622,7 @@ public sealed class NetworksForm : Form
             foreach (var n in VisibleNetworks().ToList())
             {
                 var item = new ListViewItem(n.Name) { Tag = n, Checked = n.Enabled };
-                item.SubItems.Add(n.Sources.Count.ToString());
-                item.SubItems.Add(freshness.TryGetValue(n.Id, out var f) ? f : "");
-                item.SubItems.Add(FormatRun(n));
-                item.SubItems.Add(n.LastStatus);
-                item.SubItems.Add(ListNames(n));
+                SetRowCells(item, n);
                 list.Items.Add(item);
                 if (n.Id == selectId) item.Selected = true;
             }
@@ -406,6 +633,9 @@ public sealed class NetworksForm : Form
             applying = false;
         }
         if (list.SelectedItems.Count == 0 && list.Items.Count > 0 && selectId == null) list.Items[0].Selected = true;
+        FitColumns();
+        UpdateEmptyHint();
+        UpdateCheckAll();
         ShowCurrent();
     }
 
@@ -414,12 +644,7 @@ public sealed class NetworksForm : Form
         foreach (ListViewItem item in list.Items)
         {
             if (!ReferenceEquals(item.Tag, n)) continue;
-            item.Text = n.Name;
-            item.SubItems[1].Text = n.Sources.Count.ToString();
-            item.SubItems[2].Text = freshness.TryGetValue(n.Id, out var f) ? f : "";
-            item.SubItems[3].Text = FormatRun(n);
-            item.SubItems[4].Text = n.LastStatus;
-            item.SubItems[5].Text = ListNames(n);
+            SetRowCells(item, n);
         }
     }
 
@@ -461,8 +686,10 @@ public sealed class NetworksForm : Form
             lblPresetHint.Text = PresetHint(cmbPreset.SelectedIndex);
             // «Общий каталог»: файлы сети всегда собираются в один каталог, а сроки задаёт блок «Каталог «Россия»»
         bool commonMode = cmbPreset.SelectedIndex == 1;
-        chkCombine.Visible = !commonMode;
-        if (rowCatalogDays != null) rowCatalogDays.Visible = !commonMode;
+        chkCombine.Visible = lblCombineHint.Visible = !commonMode;
+        chkRepeats.Visible = lblRepeatsHint.Visible = !commonMode;   // в «Общем каталоге» каталог один — повторов нет
+        if (formatShownFor != current.Id) { formatShownFor = current.Id; chkShowAll.Checked = false; }   // «Показать все» — только на время просмотра одной сети
+        ApplyFormatVisibility();
         selPanel.Visible = cmbPreset.SelectedIndex >= 1;    // цена и охват — в режимах «Общий каталог» и «Свои настройки»
             advPanel.Visible = cmbPreset.SelectedIndex == 2;   // остальные расширенные настройки — только в «Свои настройки»
             chkPreferPromo.Checked = current.PreferPromo;
@@ -470,8 +697,11 @@ public sealed class NetworksForm : Form
             chkSpreadOff.Checked = s.SpreadOff;
             numSpread.Enabled = !s.SpreadOff;
             numYmlDays.Value = Math.Clamp(current.YmlDays, 1, 60);
+            numStaleNet.Value = Math.Clamp(current.StaleDays, 0, 365);
+            lblStaleNetHint.Text = $"(0 — как в общих настройках: {store.Settings.StaleDays} дн.)";
             numCatalogDays.Value = Math.Clamp(current.CatalogDays, 0, 60);
             txtYmlConditions.Text = current.YmlConditions;
+            cmbTypePrefix.SelectedIndex = Math.Clamp(current.TypePrefixMode, 0, cmbTypePrefix.Items.Count - 1);
             cmbPrice.SelectedIndex = Math.Clamp(s.PriceMode, 0, cmbPrice.Items.Count - 1);
             chkShop.Checked = s.ShopFilter;
             numShop.Value = Math.Clamp(s.ShopPercent, numShop.Minimum, numShop.Maximum);
@@ -480,6 +710,7 @@ public sealed class NetworksForm : Form
             chkPromo.Checked = s.PromoOnly;
             chkMerge.Checked = s.Merge;
             chkCombine.Checked = s.Combine;
+            UpdateCombineHint();
             numLimit.Value = Math.Clamp(s.Limit, 0, (int)numLimit.Maximum);
             cmbLimitMode.SelectedIndex = Math.Clamp(current.LimitMode, 0, cmbLimitMode.Items.Count - 1);
             chkUpload.Checked = current.UploadToS3;
@@ -498,6 +729,7 @@ public sealed class NetworksForm : Form
         numShop.Enabled = chkShop.Checked;
         chkPreferPromo.Enabled = !chkPromo.Checked;   // при «Только акционные» неакционных нет — «Сначала акционные» не нужно
         chkPromo.Enabled = !chkPreferPromo.Checked;   // и наоборот: «Сначала акционные» берёт и обычные товары, «Только акционные» их исключает
+        UpdateCardSummaries();
         lblSlug.Text = $"Папка: {current.Slug}    (Excel: {Path.Combine(store.Settings.OutputDir, current.Slug)};  JSON: {Path.Combine(store.Settings.OutputDir, current.Slug, "json")})";
         foreach (var src in current.Sources)
             lstSources.Items.Add(src.Source + (src.Label != null ? "   [" + src.Label + "]" : "") +
@@ -528,6 +760,34 @@ public sealed class NetworksForm : Form
         }
     }
 
+    // Какие настройки показывать, зависит от формата источников сети (он запоминается при анализе и запуске):
+    // для JSON скрываются настройки YML, для YML — срок действия каталогов. Пока формат неизвестен или источники смешанные — всё.
+    // Пояснение под галочкой «Объединить файлы»: от неё зависит, как считаются итог, предрасчёт и анализ
+    private void UpdateCombineHint() =>
+        lblCombineHint.Text = chkCombine.Checked
+            ? "Итог, предрасчёт и анализ считаются по всем файлам сети вместе: один общий результат, повторяющиеся магазины и товары учитываются один раз."
+            : "Каждый файл сети обрабатывается отдельно: свой результат, свой предрасчёт и свой отчёт анализа, общего итога по сети нет.";
+
+    private void ApplyFormatVisibility()
+    {
+        int kind = current?.SourceKind ?? 0;
+        bool known = kind is 1 or 2;
+        bool all = !known || chkShowAll.Checked;
+        bool commonMode = cmbPreset.SelectedIndex == 1;
+
+        lblFormat.Visible = chkShowAll.Visible = known;
+        if (known)
+        {
+            string other = kind == 1 ? "YML" : "JSON";
+            lblFormat.Text = $"Источники сети: {(kind == 1 ? "JSON" : "YML")}. " +
+                (chkShowAll.Checked ? $"Показаны все настройки, в том числе нужные только для {other}." : $"Настройки для {other} скрыты.");
+        }
+
+        if (rowTypePrefix != null) rowTypePrefix.Visible = all || kind == 2;
+        if (rowCatalogDays != null) rowCatalogDays.Visible = !commonMode && (all || kind != 2);
+        if (cardRussia != null) cardRussia.Visible = all || kind == 2 || commonMode;
+    }
+
     private void PresetChanged()
     {
         if (applying || current == null) return;
@@ -556,8 +816,10 @@ public sealed class NetworksForm : Form
         s.SpreadOff = chkSpreadOff.Checked;
         numSpread.Enabled = !s.SpreadOff;
         current.YmlDays = (int)numYmlDays.Value;
+        current.StaleDays = (int)numStaleNet.Value;
         current.CatalogDays = (int)numCatalogDays.Value;
         current.YmlConditions = txtYmlConditions.Text.Trim();
+        current.TypePrefixMode = Math.Max(0, cmbTypePrefix.SelectedIndex);
         s.PriceMode = Math.Max(0, cmbPrice.SelectedIndex);
         s.ShopFilter = chkShop.Checked;
         s.ShopPercent = numShop.Value;
@@ -575,6 +837,7 @@ public sealed class NetworksForm : Form
         current.ExcludeSmallImages = chkExcludeSmall.Checked;
         current.StaleAction = (StaleAction)Math.Max(0, cmbStale.SelectedIndex);
         store.SaveNetwork(current);
+        UpdateCardSummaries();
     }
 
     private void EditRecode()
@@ -601,9 +864,11 @@ public sealed class NetworksForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         var n = new NetworkConfig { Name = dlg.NetworkName, Slug = dlg.Slug, Sources = dlg.Sources };
+        n.SetAuth(dlg.UseAuth, dlg.AuthLogin, dlg.NewPassword);
         // новая сеть начинает с настроек, выбранных в старом окне
         n.Build = new UiSettings();
         n.Preset = 0;
+        n.UploadToS3 = store.Settings.S3Output is { IsConfigured: true };   // загрузка JSON на S3 включена по умолчанию (если подключение настроено)
         ApplyPresetValues(n.Build, 0);
         if (ActiveList() is { } al) n.ListIds.Add(al.Id);   // новая сеть попадает в открытый список
         store.AddNetwork(n);
@@ -638,7 +903,8 @@ public sealed class NetworksForm : Form
                 Slug = store.UniqueSlug(name, null),
                 Sources = new List<NetworkSource> { new() { Source = uriFolder } },
                 Build = new UiSettings(),
-                Preset = 0
+                Preset = 0,
+                UploadToS3 = store.Settings.S3Output is { IsConfigured: true }   // загрузка JSON на S3 включена по умолчанию (если подключение настроено)
             };
             ApplyPresetValues(n.Build, 0);
             if (ActiveList() is { } al) n.ListIds.Add(al.Id);   // и сети из S3 — тоже
@@ -679,7 +945,10 @@ public sealed class NetworksForm : Form
 
         n.Name = dlg.NetworkName;
         n.Slug = dlg.Slug;
+        if (!n.Sources.Select(x => x.Source).SequenceEqual(dlg.Sources.Select(x => x.Source)))
+            n.SourceKind = 0;   // источники изменились — формат определится заново при следующем анализе или запуске
         n.Sources = dlg.Sources;
+        n.SetAuth(dlg.UseAuth, dlg.AuthLogin, dlg.NewPassword);
         store.SaveNetwork(n);
         RefreshList(n.Id);
     }
@@ -755,17 +1024,18 @@ public sealed class NetworksForm : Form
     private async Task<List<SourceAge>> ProbeNetworkAsync(NetworkConfig n, CancellationToken ct)
     {
         var expanded = await cache.ExpandAsync(n.Sources, ct);
-        var probes = await Task.WhenAll(expanded.Select(e => e.Known != null ? Task.FromResult(e.Known) : cache.ProbeAsync(e.Source.Source, ct)));
+        var probes = await Task.WhenAll(expanded.Select(e => e.Known != null ? Task.FromResult(e.Known) : cache.ProbeAsync(e.Source.Source, ct, n.GetAuth())));
         return expanded.Select((e, i) =>
             new SourceAge(e.Source, probes[i], probes[i].Ok ? Freshness.AgeDays(probes[i].LastModified ?? probes[i].ContentDate, store.Settings) : null)).ToList();
     }
 
-    private string DescribeFreshness(List<SourceAge> ages)
+    private string DescribeFreshness(NetworkConfig net, List<SourceAge> ages)
     {
+        int staleDays = Freshness.EffectiveDays(net, store.Settings);
         if (ages.Count == 0) return "";
         var known = ages.Where(a => a.Age != null).ToList();
         if (known.Count == 0) return ages.All(a => !a.Probe.Ok) ? "ошибка проверки" : "дата неизвестна";
-        int stale = known.Count(a => Freshness.IsStale(a.Age, store.Settings));
+        int stale = known.Count(a => Freshness.IsStale(a.Age, staleDays));
         if (stale == 0) return known.Max(a => a.Age) == 0 ? "обновлён сегодня" : "актуален";
         if (known.Count == 1 || stale == known.Count) return Freshness.Describe(known.Min(a => a.Age));
         return $"старых: {stale} из {known.Count}";
@@ -901,6 +1171,51 @@ public sealed class NetworksForm : Form
         return checkedNets.Count >= 2 && checkedNets.Contains(clicked) ? checkedNets : new List<NetworkConfig> { clicked };
     }
 
+    /// <summary>Публичная ссылка на итоговый JSON сети на S3 (тот же адрес, куда файл загружается при запуске).</summary>
+    private string? ResultLink(NetworkConfig n)
+    {
+        var c = store.Settings.S3Output;
+        if (c == null || !c.IsConfigured) return null;
+        string root = c.RootFolder.Trim().Trim('/');
+        string key = (root.Length > 0 ? root + "/" + n.Slug : n.Slug) + "/" + n.Slug + ".json";
+        string host;
+        if (!string.IsNullOrWhiteSpace(c.PublicBaseUrl)) host = c.PublicBaseUrl.Trim().TrimEnd('/');
+        else
+        {
+            host = c.Endpoint.Trim().TrimEnd('/');
+            if (!host.Contains("://")) host = "https://" + host;
+            host += "/" + c.Bucket;
+        }
+        return host + "/" + SigV4.EncodePath(key);
+    }
+
+    private void CopyResultLinks(List<NetworkConfig> nets)
+    {
+        var withLink = nets.Where(n => n.UploadToS3).ToList();
+        if (withLink.Count == 0)
+        {
+            lblStatus.Text = nets.Count == 1
+                ? $"У сети «{nets[0].Name}» выключена загрузка JSON на S3 — ссылки на итоговый файл нет."
+                : "У выбранных сетей выключена загрузка JSON на S3 — ссылок на итоговый файл нет.";
+            return;
+        }
+        string text = withLink.Count == 1
+            ? ResultLink(withLink[0]) ?? ""
+            : string.Join(Environment.NewLine, withLink.Select(n => $"{n.Name}: {ResultLink(n)}"));
+        try
+        {
+            Clipboard.SetText(text);
+            string skipped = withLink.Count < nets.Count ? $" (без загрузки на S3: {nets.Count - withLink.Count})" : "";
+            lblStatus.Text = withLink.Count == 1
+                ? $"Ссылка на итоговый файл сети «{withLink[0].Name}» скопирована."
+                : $"Скопированы ссылки на итоговые файлы: {withLink.Count}{skipped}.";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            lblStatus.Text = "Не удалось скопировать: буфер обмена занят другой программой. Попробуйте ещё раз.";
+        }
+    }
+
     private void BuildNetworkMenu(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         menuNet.Items.Clear();
@@ -951,6 +1266,12 @@ public sealed class NetworksForm : Form
 
         menuNet.Items.Add("Открыть папку результата", null, (_, _) => OpenFolder(Path.Combine(store.Settings.OutputDir, clicked.Slug)));
         menuNet.Items.Add("Открыть папку кэша", null, (_, _) => OpenFolder(Path.Combine(store.Settings.CacheDir, clicked.Slug)));
+        var linkItem = new ToolStripMenuItem("Скопировать ссылку на итоговый файл" + sfx);
+        bool s3Ready = store.Settings.S3Output is { IsConfigured: true };
+        linkItem.Enabled = s3Ready;
+        if (!s3Ready) linkItem.ToolTipText = "Не настроено исходящее подключение S3 (Настройки → «S3: исходящий»)";
+        linkItem.Click += (_, _) => CopyResultLinks(targets);
+        menuNet.Items.Add(linkItem);
         menuNet.Items.Add(new ToolStripSeparator());
         menuNet.Items.Add("Изменить…", null, (_, _) => EditNetwork());
         menuNet.Items.Add("Удалить…", null, (_, _) => DeleteNetwork());
@@ -1062,7 +1383,7 @@ public sealed class NetworksForm : Form
         btnStart.Enabled = btnPreview.Enabled = btnAnalyze.Enabled = btnOld.Enabled = btnS3Nets.Enabled = btnAdd.Enabled = btnEdit.Enabled =
             btnDelete.Enabled = btnSettings.Enabled = !on;
         btnStop.Enabled = on;
-        list.Enabled = cmbList.Enabled = btnLists.Enabled = btnCheckAll.Enabled = btnUncheckAll.Enabled = !on;
+        list.Enabled = cmbList.Enabled = btnLists.Enabled = !on;
         ((Control)tabSettings.Tag!).Enabled = !on && current != null;
     }
 
@@ -1178,6 +1499,7 @@ public sealed class NetworksForm : Form
 
     private void BeginProgress()
     {
+        ShowProgressArea(true);
         if (baseTitle.Length == 0) baseTitle = Text;
         overallPercent = 0;
         smoothedTotalSec = 0;
@@ -1338,6 +1660,7 @@ public sealed class NetworksForm : Form
                 if (!dry) net.LastRunUtc = DateTime.UtcNow;
                 store.SaveNetwork(net);
                 UpdateRow(net);
+                if (current != null && current.Id == net.Id) { current.SourceKind = net.SourceKind; ApplyFormatVisibility(); }
                 // «Удалять скачанные исходные файлы»: только после успешной сборки (не после предрасчёта, анализа и ошибки)
                 if (!st.KeepSources && !dry && runStatus == "OK") cache.Clear(net.Slug);
             }
@@ -1379,6 +1702,36 @@ public sealed class NetworksForm : Form
         }
     }
 
+    /// <summary>Окно «Старый фид». Возвращает 0 — пропустить сеть, 1 — все файлы, 2 — только актуальные.</summary>
+    private int AskStaleChoice(NetworkConfig net, string detail, int fresh, int total, int staleDays)
+    {
+        var page = new TaskDialogPage
+        {
+            Caption = "Старый фид",
+            Heading = staleDays <= 1
+                ? $"Сеть «{net.Name}»: фид старый (не обновлялся сегодня)."
+                : $"Сеть «{net.Name}»: фид старый (не обновлялся {staleDays} дн. и больше).",
+            Text = detail,
+            Icon = TaskDialogIcon.Warning,
+            AllowCancel = true
+        };
+        // Если актуальных источников нет, кнопка остаётся, но недоступна — чтобы было видно, почему такого варианта нет
+        var onlyFresh = new TaskDialogCommandLinkButton("Только актуальные",
+            fresh > 0
+                ? $"Обработать {fresh} из {total} источников, старые пропустить (их каталогов и магазинов в результате не будет)"
+                : "Актуальных источников нет",
+            enabled: fresh > 0);
+        page.Buttons.Add(onlyFresh);
+        var all = new TaskDialogCommandLinkButton("Все файлы, включая старые", $"Обработать все {total} источников");
+        var skip = new TaskDialogCommandLinkButton("Пропустить сеть", "С этой сетью ничего не делать");
+        page.Buttons.Add(all);
+        page.Buttons.Add(skip);
+
+        var result = TaskDialog.ShowDialog(this, page);
+        if (result == onlyFresh) return 2;
+        return result == all ? 1 : 0;
+    }
+
     /// <summary>Обработка одной сети. null — сеть пропущена (нет источников или фид старый, и пользователь отказался).</summary>
     private async Task<string?> RunNetworkAsync(NetworkConfig net, int netIndex, int netCount,
                                                 IProgress<string> logProgress, CancellationToken token, RunKind kind, JsonRunStats stats)
@@ -1397,7 +1750,7 @@ public sealed class NetworksForm : Form
 
         // 1. Актуальность фида: дешёвая проверка без скачивания
         var ages = await ProbeNetworkAsync(net, token);
-        freshness[net.Id] = DescribeFreshness(ages);
+        freshness[net.Id] = DescribeFreshness(net, ages);
         UpdateRow(net);
 
         if (ages.Count == 0)
@@ -1413,7 +1766,8 @@ public sealed class NetworksForm : Form
             return null;
         }
 
-        var stale = ages.Where(a => Freshness.IsStale(a.Age, st)).ToList();
+        int staleDays = Freshness.EffectiveDays(net, st);
+        var stale = ages.Where(a => Freshness.IsStale(a.Age, staleDays)).ToList();
         if (stale.Count > 0)
         {
             string detail = string.Join("\n", stale.Take(6).Select(a =>
@@ -1421,19 +1775,29 @@ public sealed class NetworksForm : Form
                 (stale.Count > 6 ? $"\n… и ещё {stale.Count - 6}" : "");
             logProgress.Report($"Фид старый ({stale.Count} из {ages.Count} источников).");
 
-            bool convert = net.StaleAction switch
+            // 0 — пропустить сеть, 1 — все файлы, 2 — только актуальные
+            int choice = net.StaleAction switch
             {
-                StaleAction.AlwaysConvert => true,
-                StaleAction.AlwaysSkip => false,
-                _ => MessageBox.Show(this,
-                         $"Сеть «{net.Name}»: фид старый (не обновлялся сегодня).\n\n{detail}\n\nВсё равно конвертировать?",
-                         "Старый фид", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes
+                StaleAction.AlwaysConvert => 1,
+                StaleAction.AlwaysSkip => 0,
+                _ => AskStaleChoice(net, detail, ages.Count - stale.Count, ages.Count, staleDays)
             };
-            if (!convert)
+            if (choice == 0)
             {
                 net.LastStatus = "Пропущена: фид старый";
                 logProgress.Report("Пропускаю: фид старый.");
                 return null;
+            }
+            if (choice == 2)
+            {
+                ages = ages.Where(a => !Freshness.IsStale(a.Age, staleDays)).ToList();
+                logProgress.Report($"Беру только актуальные источники: {ages.Count} из {ages.Count + stale.Count}.");
+                if (combine && kind == RunKind.Excel && ages.Count < 2)
+                {
+                    net.LastStatus = "Для объединения нужно 2+ файла";
+                    logProgress.Report("Для объединения нужно минимум два файла — пропускаю.");
+                    return null;
+                }
             }
         }
         foreach (var a in ages.Where(a => !a.Probe.Ok))
@@ -1445,8 +1809,14 @@ public sealed class NetworksForm : Form
         {
             token.ThrowIfCancellationRequested();
             logProgress.Report(a.Source.Label ?? SourceTitle(a.Source.Source));
-            var c = await cache.GetAsync(net.Slug, a.Source.Source, false, logProgress, token, a.Probe.Ok ? a.Probe : null);
+            var c = await cache.GetAsync(net.Slug, a.Source.Source, false, logProgress, token, a.Probe.Ok ? a.Probe : null, net.GetAuth());
             local.Add((a.Source, c.Path));
+        }
+        // Запоминаем формат источников сети: от него зависит, какие настройки показывает окно
+        if (local.Count > 0)
+        {
+            int xmlCount = local.Count(x => Converter.LooksLikeXml(x.Path));
+            net.SourceKind = xmlCount == 0 ? 1 : xmlCount == local.Count ? 2 : 3;
         }
 
         // 3. Настройки сети -> параметры конвертации
@@ -1503,7 +1873,7 @@ public sealed class NetworksForm : Form
                 regionMode, recodeOptions, st.Threads, st.Economy, b.PromoOnly, feeds, b.RegionBySubject,
                 kind == RunKind.Excel
                     ? null
-                    : new JsonBuildOptions(b.Limit, limitMode, net.Slug, s3Items, stats, ymlOpt, net.AllowRepeats, net.CatalogDays, net.Preset == 1, net.PreferPromo)));
+                    : new JsonBuildOptions(b.Limit, limitMode, net.Slug, s3Items, stats, ymlOpt, net.AllowRepeats, net.CatalogDays, net.Preset == 1, net.PreferPromo), TypePrefixMode: net.TypePrefixMode));
         }
         else
         {
@@ -1527,7 +1897,7 @@ public sealed class NetworksForm : Form
                     : new JsonBuildOptions(b.Limit, limitMode, fileName, s3Items, stats, ymlOpt, net.AllowRepeats, net.CatalogDays, net.Preset == 1, net.PreferPromo);
                 items.Add(new ConvertOptions(
                     x.Path, dir, spread, mode, b.PartMb, b.Zip, maxProducts, b.Merge, b.ShopFilter, b.ShopPercent,
-                    regionMode, recodeOptions, st.Threads, st.Economy, b.PromoOnly, null, b.RegionBySubject, json));
+                    regionMode, recodeOptions, st.Threads, st.Economy, b.PromoOnly, null, b.RegionBySubject, json, TypePrefixMode: net.TypePrefixMode));
             }
         }
 
@@ -1542,12 +1912,21 @@ public sealed class NetworksForm : Form
                 t.Path, workDir, spread, mode, b.PartMb, b.Zip, maxProducts, b.Merge, b.ShopFilter, b.ShopPercent,
                 regionMode, recodeOptions, st.Threads, st.Economy, b.PromoOnly, null, b.RegionBySubject,
                 new JsonBuildOptions(b.Limit, limitMode, $"yml_target_{partNo}", s3Items, stats, ymlTarget,
-                                     net.AllowRepeats, net.CatalogDays, true, net.PreferPromo)));
+                                     net.AllowRepeats, net.CatalogDays, true, net.PreferPromo), TypePrefixMode: net.TypePrefixMode));
         }
         if (mergeParts)
             logProgress.Report($"YML с заданным target: {ymlTargets.Count} — каждый станет отдельным каталогом, части склеиваются в один JSON.");
 
         var percent = new Progress<double>(p => overallPercent = Math.Clamp((netIndex * 100.0 + p) / netCount, 0, 100));
+
+        // Предрасчёт и анализ: сразу говорим, считаются файлы сети вместе или по отдельности
+        if (kind is RunKind.Analyze or RunKind.Preview)
+        {
+            if (items.Count == 1 && items[0].Feeds != null)
+                logProgress.Report($"Файлы сети считаются вместе: {items[0].Feeds!.Count} — общий отчёт по сети.");
+            else if (local.Count > 1 && !combine)
+                logProgress.Report($"Файлы сети считаются по отдельности: отчётов {items.Count}. Общий итог по сети даёт галочка «Объединить файлы сети в один результат».");
+        }
 
         // 4. Анализ сети: читаем всё без фильтров и выдаём отчёт с рекомендациями по настройкам
         if (kind == RunKind.Analyze)

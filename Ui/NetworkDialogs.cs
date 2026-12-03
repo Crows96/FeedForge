@@ -19,6 +19,12 @@ public sealed class NetworkDialog : Form
     private readonly Button btnS3 = new() { Text = "Из S3...", AutoSize = true };
     private readonly Button btnOk = new() { Text = "OK", Width = 90 };
     private readonly Button btnCancel = new() { Text = "Отмена", DialogResult = DialogResult.Cancel, Width = 90 };
+    private readonly CheckBox chkAuth = new() { Text = "Ссылки этой сети открываются только с логином и паролем", AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
+    private readonly TextBox txtLogin = new() { Dock = DockStyle.Fill };
+    private readonly TextBox txtPassword = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
+    private readonly CheckBox chkShowPassword = new() { Text = "Показать", AutoSize = true };
+    private readonly TableLayoutPanel pnlAuth = new() { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, Visible = false };
+    private bool hadPassword;
     private readonly Func<string, string> uniqueSlug;
     private readonly AppSettings settings;
     private bool slugEdited;
@@ -27,9 +33,14 @@ public sealed class NetworkDialog : Form
     public string NetworkName { get; private set; } = "";
     public string Slug { get; private set; } = "";
     public List<NetworkSource> Sources { get; private set; } = new();
+    /// <summary>Нужен ли логин и пароль для ссылок сети (HTTP Basic), сам логин и новый пароль (null — оставить прежний).</summary>
+    public bool UseAuth { get; private set; }
+    public string AuthLogin { get; private set; } = "";
+    public string? NewPassword { get; private set; }
 
     public NetworkDialog(NetworkConfig? existing, Func<string, string> uniqueSlug, AppSettings settings)
     {
+        Icon = AppIcon.Get();
         this.uniqueSlug = uniqueSlug;
         this.settings = settings;
         Text = existing == null ? "Новая сеть" : "Изменить сеть";
@@ -39,7 +50,7 @@ public sealed class NetworkDialog : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(680, 620);
+        ClientSize = new Size(680, 700);
         CancelButton = btnCancel;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(14) };
@@ -83,6 +94,24 @@ public sealed class NetworkDialog : Form
         tools.Controls.Add(btnS3);
         Add(tools);
 
+        // доступ к ссылкам: галочка раскрывает логин и пароль
+        Add(chkAuth);
+        pnlAuth.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        pnlAuth.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        pnlAuth.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        pnlAuth.Controls.Add(new Label { Text = "Логин:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(20, 6, 6, 3) }, 0, 0);
+        pnlAuth.Controls.Add(txtLogin, 1, 0);
+        pnlAuth.Controls.Add(new Label { Text = "Пароль:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(20, 6, 6, 3) }, 0, 1);
+        pnlAuth.Controls.Add(txtPassword, 1, 1);
+        pnlAuth.Controls.Add(chkShowPassword, 2, 1);
+        pnlAuth.Controls.Add(new Label
+        {
+            Text = "Логин и пароль подставляются ко всем ссылкам (http/https) этой сети. Пароль хранится на этом компьютере в зашифрованном виде.",
+            AutoSize = true, MaximumSize = new Size(620, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 4, 3, 3)
+        }, 0, 2);
+        pnlAuth.SetColumnSpan(pnlAuth.GetControlFromPosition(0, 2)!, 3);
+        Add(pnlAuth);
+
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill,
@@ -100,7 +129,14 @@ public sealed class NetworkDialog : Form
             txtSlug.Text = existing.Slug;
             slugEdited = true;
             txtSources.Text = string.Join(Environment.NewLine, existing.Sources.Select(FormatSource));
+            chkAuth.Checked = existing.UseAuth;
+            txtLogin.Text = existing.Login ?? "";
+            hadPassword = !string.IsNullOrEmpty(existing.PasswordEncrypted);
+            if (hadPassword) txtPassword.PlaceholderText = "сохранён; чтобы заменить, введите новый";
         }
+        pnlAuth.Visible = chkAuth.Checked;
+        chkAuth.CheckedChanged += (_, _) => pnlAuth.Visible = chkAuth.Checked;
+        chkShowPassword.CheckedChanged += (_, _) => txtPassword.UseSystemPasswordChar = !chkShowPassword.Checked;
 
         txtName.TextChanged += (_, _) =>
         {
@@ -255,9 +291,26 @@ public sealed class NetworkDialog : Form
             return;
         }
 
+        if (chkAuth.Checked)
+        {
+            if (txtLogin.Text.Trim().Length == 0)
+            {
+                MessageBox.Show(this, "Введите логин.", Text);
+                return;
+            }
+            if (txtPassword.Text.Length == 0 && !hadPassword)
+            {
+                MessageBox.Show(this, "Введите пароль.", Text);
+                return;
+            }
+        }
+
         NetworkName = name;
         Slug = uniqueSlug(txtSlug.Text.Trim().Length > 0 ? txtSlug.Text : name);
         Sources = sources;
+        UseAuth = chkAuth.Checked;
+        AuthLogin = txtLogin.Text.Trim();
+        NewPassword = txtPassword.Text.Length > 0 ? txtPassword.Text : null;
         DialogResult = DialogResult.OK;
     }
 }
@@ -293,6 +346,7 @@ public sealed class AppSettingsDialog : Form
 
     public AppSettingsDialog(AppSettings current)
     {
+        Icon = AppIcon.Get();
         Result = current;
         Text = "Настройки";
         Font = new Font("Segoe UI", 9F);
@@ -604,6 +658,7 @@ public sealed class SourceEditDialog : Form
 
     public SourceEditDialog(NetworkSource src)
     {
+        Icon = AppIcon.Get();
         Text = "Источник";
         Font = new Font("Segoe UI", 9F);
         FormBorderStyle = FormBorderStyle.FixedDialog;

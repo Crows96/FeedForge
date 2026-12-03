@@ -50,6 +50,52 @@ public static partial class Converter
             return BuildAnalysis(cur, groups, offersCount, geo);
         }
 
+        // «товар» в нужной форме после числа: 1 товар, 2 товара, 5 товаров, 11 товаров, 21 товар
+        private static string Goods(long n)
+        {
+            long a = Math.Abs(n) % 100, b = a % 10;
+            return a is >= 11 and <= 14 ? "товаров" : b == 1 ? "товар" : b is >= 2 and <= 4 ? "товара" : "товаров";
+        }
+
+        private static string Cut(string s, int max) => s.Length <= max ? s : s.Substring(0, max - 1) + "…";
+
+        // Как получаются названия YML-товаров (type="vendor.model") с typePrefix и без него, и что выбрано.
+        private void AddYmlNamesBlock(List<string> R, ConvertOptions cur)
+        {
+            var withPrefix = ymlReads.Where(x => x.St.PrefixOffers > 0).ToList();
+            if (withPrefix.Count == 0) return;
+
+            R.Add("");
+            R.Add("НАЗВАНИЯ В YML (у офферов без <name> название = typePrefix + vendor + model):");
+            string[] modes = { "Авто", "Всегда добавлять", "Никогда не добавлять" };
+            R.Add($"  Настройка сети «typePrefix в названии»: {modes[Math.Clamp(cur.TypePrefixMode, 0, 2)]}" +
+                  (cur.TypePrefixMode != 0 ? " (автоопределение выключено)" : ""));
+
+            int dropped = withPrefix.Count(x => x.St.PrefixDropped);
+            if (withPrefix.Count == 1)
+                R.Add("  " + withPrefix[0].St.PrefixReason);
+            else
+                R.Add($"  Файлов с typePrefix: {withPrefix.Count}; в названия не добавляется в {dropped}, добавляется в {withPrefix.Count - dropped}.");
+
+            // примеры: из первого файла и (если решение другое) из первого файла с противоположным решением
+            var picks = new List<(string Label, YmlStats St)> { withPrefix[0] };
+            var other = withPrefix.FirstOrDefault(x => x.St.PrefixDropped != withPrefix[0].St.PrefixDropped);
+            if (other.St != null) picks.Add(other);
+
+            foreach (var (label, st) in picks)
+            {
+                if (st.NameSamples.Count == 0) continue;
+                R.Add(label.Length > 0
+                    ? $"  Примеры названий ({label}; {(st.PrefixDropped ? "typePrefix убран" : "typePrefix добавлен")}):"
+                    : "  Примеры названий:");
+                foreach (var sample in st.NameSamples)
+                {
+                    R.Add($"    с typePrefix:    {Cut(sample.With, 110)}{(st.PrefixDropped ? "" : "   ← так будет")}");
+                    R.Add($"    без typePrefix:  {Cut(sample.Without, 110)}{(st.PrefixDropped ? "   ← так будет" : "")}");
+                }
+            }
+        }
+
         private static string Share(long a, long b) => b <= 0 ? "0%" : $"{a * 100.0 / b:F0}%";
 
         private List<string> BuildAnalysis(ConvertOptions cur, List<Group> groups, int offersCount, GeoModel geo)
@@ -114,6 +160,9 @@ public static partial class Converter
 
             // ---------- 1. Общее и ошибки ----------
             R.Add("АНАЛИЗ СЕТИ (читаются все офферы, текущие фильтры не применяются)");
+            R.Add(opt.Feeds != null
+                ? $"Охват: все файлы сети вместе ({opt.Feeds.Count}) — отчёт общий; повторяющиеся магазины и товары учитываются один раз."
+                : "Охват: только этот файл — другие источники сети в отчёт не входят.");
             R.Add($"Записей в исходных файлах: {offersCount}");
             if (invalidTotal > 0)
             {
@@ -147,6 +196,10 @@ public static partial class Converter
             R.Add("");
             R.Add($"АКЦИИ: офферов с price_old: {promoOffers} из {offers} ({Share(promoOffers, offers)}), " +
                   $"товаров с акцией: {promoProducts} из {products} ({Share(promoProducts, products)})");
+            long equalOld = priceOldEqual + ymlReads.Sum(x => (long)x.St.EqualOld);
+            if (equalOld > 0)
+                R.Add($"  price_old равен price_new (скидки нет): {equalOld} — акционными не считаются, берутся как обычные офферы");
+            R.Add("  Правило: price_new больше price_old — ошибка (оффер пропускается, см. «Ошибки в данных»); равны — оффер обычный.");
             var promoPer = perCat.Values.Select(a => a[1]).OrderBy(x => x).ToList();
             if (promoPer.Count > 0 && promoOffers > 0)
             {
@@ -212,6 +265,9 @@ public static partial class Converter
                 }
             }
 
+            // ---------- 5а. Названия YML ----------
+            AddYmlNamesBlock(R, cur);
+
             // ---------- 6. Рекомендации ----------
             R.Add("");
             R.Add("РЕКОМЕНДАЦИИ (по настройкам, которые есть в программе):");
@@ -273,10 +329,10 @@ public static partial class Converter
                     if (CountAt(t, recSpread) >= target) { recPct = t; break; }
                 string cs = cur.ShopFilter ? $"сейчас {cur.ShopPercent}%" : "сейчас выключен";
                 if (recPct > 0)
-                    Rec($"«Охват магазинов»: рекомендую минимум {recPct}% — при разбросе до {recSpread * 100:F0}% подходит {CountAt(recPct, recSpread)} товаров" +
+                    Rec($"«Охват магазинов»: рекомендую минимум {recPct}% — при разбросе до {recSpread * 100:F0}% подходит {CountAt(recPct, recSpread)} {Goods(CountAt(recPct, recSpread))}" +
                         (limit > 0 ? $" (лимит {limit})" : "") + $" ({cs}).");
                 else
-                    Rec($"«Охват магазинов»: даже при 50% подходит только {CountAt(50, recSpread)} товаров — лимит {limit} не наберётся ({cs}).");
+                    Rec($"«Охват магазинов»: даже при 50% подходит только {CountAt(50, recSpread)} {Goods(CountAt(50, recSpread))} — лимит {limit} не наберётся ({cs}).");
             }
 
             // лимит

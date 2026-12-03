@@ -495,7 +495,8 @@ public static partial class Converter
             return true;
         }
 
-        // Оффер копируется как есть; меняется только image (если картинка уже на S3) и id (при конфликте между файлами)
+        // Оффер копируется как есть; меняется только image (если картинка уже на S3) и id (при конфликте между файлами).
+        // Исключение: price_old, равный price_new (скидки нет), не копируется — оффер обычный, а не акционный.
         private static void WriteOffer(Utf8JsonWriter w, JsonElement o, Dictionary<string, string>? imageMap,
                                        Func<string, string>? mapId, decimal? newPrice = null)
         {
@@ -521,7 +522,15 @@ public static partial class Converter
                 priceChanged = !(cur.HasValue && cur.Value == newPrice.Value);
             }
 
-            if (newUrl == null && !idChanged && !priceChanged)
+            bool dropOld = false;
+            if (o.ValueKind == JsonValueKind.Object && o.TryGetProperty("price_old", out _))
+            {
+                var oldV = GetDecimal(o, "price_old");
+                var curV = GetDecimal(o, "price_new");
+                dropOld = oldV.HasValue && curV.HasValue && oldV.Value == curV.Value;
+            }
+
+            if (newUrl == null && !idChanged && !priceChanged && !dropOld)
             {
                 o.WriteTo(w);
                 return;
@@ -533,6 +542,7 @@ public static partial class Converter
                 if (newUrl != null && p.NameEquals("image")) w.WriteString("image", newUrl);
                 else if (idChanged && p.NameEquals("id")) w.WriteString("id", newId!);
                 else if (priceChanged && p.NameEquals("price_new")) w.WriteNumber("price_new", newPrice!.Value);
+                else if (dropOld && p.NameEquals("price_old")) continue;
                 else p.WriteTo(w);
             }
             w.WriteEndObject();

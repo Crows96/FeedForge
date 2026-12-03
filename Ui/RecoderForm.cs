@@ -36,6 +36,7 @@ public class RecoderForm : Form
 
     public RecoderForm(RecodeOptions current)
     {
+        Icon = AppIcon.Get();
         Result = current;
 
         Text = "Сжатие картинок";

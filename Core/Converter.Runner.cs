@@ -50,6 +50,7 @@ public static partial class Converter
         // а в результат url просто не попадает (офферы записываются как в источнике)
         private int invalidTotal;
         private readonly Dictionary<string, int> invalidBy = new();
+        private int priceOldEqual;   // JSON: офферов, у которых price_old равен price_new (скидки нет — берутся как обычные)
         private static readonly string[] RequiredKeys = { "description", "id", "image", "price_new" };
 
         // Первый обязательный ключ, которого нет или он пустой (число или непустая строка считаются заполненными)

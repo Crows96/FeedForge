@@ -29,6 +29,7 @@ public sealed class ExcelSettingsForm : Form
 
     public ExcelSettingsForm(string title, UiSettings s, string sharedSummary, int networksCount)
     {
+        Icon = AppIcon.Get();
         Text = title;
         Font = new Font("Segoe UI", 9F);
         FormBorderStyle = FormBorderStyle.FixedDialog;

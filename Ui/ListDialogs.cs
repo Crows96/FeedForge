@@ -11,6 +11,7 @@ public sealed class TextPromptDialog : Form
 
     public TextPromptDialog(string title, string prompt, string initial, Func<string, string?>? validate = null)
     {
+        Icon = AppIcon.Get();
         this.validate = validate;
         Text = title;
         Font = new Font("Segoe UI", 9F);
@@ -70,6 +71,7 @@ public sealed class DeleteNetworkDialog : Form
     /// <param name="memberOf">Названия всех списков сети через запятую (может быть пустой).</param>
     public DeleteNetworkDialog(string networkName, string? listName, string memberOf)
     {
+        Icon = AppIcon.Get();
         Text = "Удаление сети";
         Font = new Font("Segoe UI", 9F);
         FormBorderStyle = FormBorderStyle.FixedDialog;

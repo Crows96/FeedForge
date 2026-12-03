@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -118,7 +119,22 @@ public sealed class SourceCache
 
     // ---------------------------------------------------------------- проверка без скачивания
 
-    public async Task<SourceProbe> ProbeAsync(string source, CancellationToken ct)
+    /// <summary>Логин и пароль (HTTP Basic) добавляются к запросу, если они есть. В журнал не попадают.</summary>
+    private static void ApplyAuth(HttpRequestMessage req, SourceAuth? auth)
+    {
+        if (auth == null) return;
+        req.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(auth.Login + ":" + auth.Password)));
+    }
+
+    private static string HttpError(HttpStatusCode code, bool hadAuth) => code switch
+    {
+        HttpStatusCode.Unauthorized => hadAuth ? "логин или пароль не подошли (HTTP 401)" : "нужен логин и пароль (HTTP 401)",
+        HttpStatusCode.Forbidden => hadAuth ? "доступ запрещён для этого логина (HTTP 403)" : "доступ запрещён, возможно, нужен логин и пароль (HTTP 403)",
+        _ => $"HTTP {(int)code}"
+    };
+
+    public async Task<SourceProbe> ProbeAsync(string source, CancellationToken ct, SourceAuth? auth = null)
     {
         source = source.Trim();
         try
@@ -141,24 +157,26 @@ public sealed class SourceCache
             cts.CancelAfter(TimeSpan.FromSeconds(30));
 
             using (var head = new HttpRequestMessage(HttpMethod.Head, source))
-            using (var r = await Http.SendAsync(head, HttpCompletionOption.ResponseHeadersRead, cts.Token))
             {
+                ApplyAuth(head, auth);
+                using var r = await Http.SendAsync(head, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 if (r.IsSuccessStatusCode)
                 {
                     var lm = r.Content.Headers.LastModified;
                     // динамические фиды Last-Modified не отдают — тогда смотрим дату внутри файла
                     return new SourceProbe(lm, r.Content.Headers.ContentLength, null,
-                                           lm == null ? await ReadFeedDateAsync(source, cts.Token) : null);
+                                           lm == null ? await ReadFeedDateAsync(source, cts.Token, auth) : null);
                 }
             }
 
             // часть серверов не отвечает на HEAD: читаем только заголовки обычного GET
             using var get = new HttpRequestMessage(HttpMethod.Get, source);
+            ApplyAuth(get, auth);
             using var r2 = await Http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            if (!r2.IsSuccessStatusCode) return new SourceProbe(null, null, $"HTTP {(int)r2.StatusCode}");
+            if (!r2.IsSuccessStatusCode) return new SourceProbe(null, null, HttpError(r2.StatusCode, auth != null));
             var lm2 = r2.Content.Headers.LastModified;
             return new SourceProbe(lm2, r2.Content.Headers.ContentLength, null,
-                                   lm2 == null ? await ReadFeedDateAsync(source, cts.Token) : null);
+                                   lm2 == null ? await ReadFeedDateAsync(source, cts.Token, auth) : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -174,12 +192,13 @@ public sealed class SourceCache
     /// Дата формирования YML из атрибута date у yml_catalog: читаем только начало файла (первые 8 КБ).
     /// Дата без часового пояса считается временем в поясе из настроек программы. Не нашли — null.
     /// </summary>
-    private async Task<DateTimeOffset?> ReadFeedDateAsync(string url, CancellationToken ct)
+    private async Task<DateTimeOffset?> ReadFeedDateAsync(string url, CancellationToken ct, SourceAuth? auth)
     {
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 8191);   // сервер может проигнорировать — тогда прочитаем начало и оборвём
+            ApplyAuth(req, auth);
+            req.Headers.Range = new RangeHeaderValue(0, 8191);   // сервер может проигнорировать — тогда прочитаем начало и оборвём
             using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode) return null;
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
@@ -210,7 +229,8 @@ public sealed class SourceCache
 
     /// <param name="known">Данные листинга S3 (дата и размер), если они уже есть: лишний запрос не делается.</param>
     public async Task<CachedSource> GetAsync(string slug, string source, bool forceRefresh,
-                                             IProgress<string> log, CancellationToken ct, SourceProbe? known = null)
+                                             IProgress<string> log, CancellationToken ct, SourceProbe? known = null,
+                                             SourceAuth? auth = null)
     {
         source = source.Trim();
 
@@ -227,7 +247,7 @@ public sealed class SourceCache
             {
                 return S3Path.IsS3(source)
                     ? await FetchS3Async(slug, source, forceRefresh, log, ct, known)
-                    : await FetchAsync(slug, source, forceRefresh, log, ct);
+                    : await FetchAsync(slug, source, forceRefresh, log, ct, auth);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException or TaskCanceledException)
             {
@@ -291,7 +311,7 @@ public sealed class SourceCache
     }
 
     private async Task<CachedSource> FetchAsync(string slug, string source, bool forceRefresh,
-                                                IProgress<string> log, CancellationToken ct)
+                                                IProgress<string> log, CancellationToken ct, SourceAuth? auth)
     {
         Directory.CreateDirectory(DirFor(slug));
         var man = LoadManifest(slug);
@@ -300,6 +320,7 @@ public sealed class SourceCache
         bool haveCached = cachedPath != null && File.Exists(cachedPath);
 
         using var req = new HttpRequestMessage(HttpMethod.Get, source);
+        ApplyAuth(req, auth);
         if (haveCached && !forceRefresh)
         {
             if (!string.IsNullOrEmpty(entry!.ETag)) req.Headers.TryAddWithoutValidation("If-None-Match", entry.ETag);
@@ -313,6 +334,9 @@ public sealed class SourceCache
             log.Report("Файл не менялся, беру из кэша.");
             return new CachedSource(cachedPath!, true, entry!.LastModified);
         }
+        if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new InvalidOperationException("Сервер не пустил: " + HttpError(resp.StatusCode, auth != null) +
+                                                ". Проверьте логин и пароль в настройках сети («Изменить»).");
         resp.EnsureSuccessStatusCode();
 
         string? etag = resp.Headers.ETag?.ToString();

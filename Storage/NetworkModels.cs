@@ -17,7 +17,9 @@ public sealed class NetworkSource
     public string? Region { get; set; }
 }
 
-/// <summary>Сеть: источники + свои настройки + состояние последнего запуска. Хранится отдельным файлом.</summary>
+/// <summary>Логин и пароль для ссылок, которые отдаются только с доступом (HTTP Basic).</summary>
+public sealed record SourceAuth(string Login, string Password);
+
 /// <summary>Список сетей, который создаёт пользователь (например, «Списки на эту неделю»). Сеть может быть в нескольких списках.</summary>
 public sealed class NetworkList
 {
@@ -25,8 +27,37 @@ public sealed class NetworkList
     public string Name { get; set; } = "";
 }
 
+/// <summary>Сеть: источники + свои настройки + состояние последнего запуска. Хранится отдельным файлом.</summary>
 public sealed class NetworkConfig
 {
+    /// <summary>Ссылки этой сети отдаются только с логином и паролем. Они применяются ко всем http/https-источникам сети.</summary>
+    public bool UseAuth { get; set; }
+    public string? Login { get; set; }
+    /// <summary>Пароль в зашифрованном виде (шифрование Windows для текущего пользователя, как ключи S3).</summary>
+    public string? PasswordEncrypted { get; set; }
+
+    /// <summary>Включить или выключить доступ. Пароль меняется, только если передан новый.</summary>
+    public void SetAuth(bool use, string login, string? newPassword)
+    {
+        UseAuth = use;
+        if (!use)
+        {
+            Login = null;
+            PasswordEncrypted = null;
+            return;
+        }
+        Login = login.Trim();
+        if (!string.IsNullOrEmpty(newPassword)) PasswordEncrypted = Secrets.Protect(newPassword);
+    }
+
+    /// <summary>Логин и пароль для запросов или null, если доступ не нужен или пароль не расшифровывается.</summary>
+    public SourceAuth? GetAuth()
+    {
+        if (!UseAuth || string.IsNullOrWhiteSpace(Login) || string.IsNullOrEmpty(PasswordEncrypted)) return null;
+        string password = Secrets.Unprotect(PasswordEncrypted);
+        return password.Length == 0 ? null : new SourceAuth(Login!, password);
+    }
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     /// <summary>Короткое имя латиницей: папка результата и (позже) папка на S3.</summary>
@@ -44,6 +75,12 @@ public sealed class NetworkConfig
     /// <summary>Срок действия каталогов из JSON: date_end = date_start + N дней (0 — как в файле).</summary>
     public int CatalogDays { get; set; }
     public string YmlConditions { get; set; } = "";
+    /// <summary>YML с type="vendor.model": добавлять ли typePrefix в название. 0 — авто (не добавлять, если это категория магазина), 1 — всегда, 2 — никогда.</summary>
+    public int TypePrefixMode { get; set; }
+    /// <summary>Формат источников, определённый при последнем анализе или запуске: 0 — ещё неизвестен, 1 — JSON, 2 — YML, 3 — смешанные. От него зависит, какие настройки показывает окно.</summary>
+    public int SourceKind { get; set; }
+    /// <summary>Через сколько дней без обновления фид этой сети считается старым. 0 — как в общих настройках.</summary>
+    public int StaleDays { get; set; }
     /// <summary>Загружать готовый JSON на исходящий S3.</summary>
     public bool UploadToS3 { get; set; }
     /// <summary>Сжимать картинки, класть их на S3 (папка сети/images) и подставлять ссылки в JSON.</summary>
@@ -176,6 +213,11 @@ public static class Freshness
     }
 
     public static bool IsStale(int? age, AppSettings s) => age is { } a && a >= s.StaleDays;
+
+    public static bool IsStale(int? age, int staleDays) => age is { } a && a >= staleDays;
+
+    /// <summary>Порог «старого» фида для сети: свой, если задан, иначе общий из настроек программы.</summary>
+    public static int EffectiveDays(NetworkConfig n, AppSettings s) => n.StaleDays > 0 ? n.StaleDays : s.StaleDays;
 
     public static string Describe(int? age) => age switch
     {

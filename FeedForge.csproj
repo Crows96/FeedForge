@@ -2,12 +2,13 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FeedForge</AssemblyName>
     <RootNamespace>FeedForge</RootNamespace>
+    <ApplicationIcon>FeedForge.ico</ApplicationIcon>
 
     <!-- Один exe-файл, .NET внутри, ставить ничего не нужно -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -23,12 +24,13 @@
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.104.2" />
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Справочник городов и регионов России: встраивается в exe, отдельный файл рядом не нужен -->
     <EmbeddedResource Include="ru_geo.tsv" LogicalName="ru_geo.tsv" />
+    <!-- Значок программы для заголовков окон (тот же файл, что у exe) -->
+    <EmbeddedResource Include="FeedForge.ico" LogicalName="FeedForge.ico" />
   </ItemGroup>
 
 </Project>

@@ -39,7 +39,8 @@ public sealed record ConvertOptions(
     bool PromoOnly,             // только акционные позиции: в оффере есть price_old (старая цена)
     IReadOnlyList<FeedSource>? Feeds = null,   // не null — режим объединения: все файлы списка (YML и/или JSON) в один результат
     bool RegionBySubject = false,              // регион = субъект РФ (область, край, республика) по справочнику, а не город
-    JsonBuildOptions? Json = null);            // не null — результат не Excel, а сокращённый JSON в том же формате
+    JsonBuildOptions? Json = null,             // не null — результат не Excel, а сокращённый JSON в том же формате
+    int TypePrefixMode = 0);                   // YML type="vendor.model": typePrefix в названии — 0 авто, 1 всегда, 2 никогда
 
 /// <summary>Настройки сборки JSON. LimitOffers — максимум офферов в файле (0 — без лимита), режим лимита — LimitMode.</summary>
 public sealed record JsonBuildOptions(int LimitOffers, LimitMode LimitMode, string FileName, JsonS3Options? S3 = null,

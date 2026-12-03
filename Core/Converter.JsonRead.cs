@@ -286,6 +286,16 @@ public static partial class Converter
                 // ни в ценах, ни в охвате магазинов и регионов
                 var oldVal = GetDecimal(o, "price_old");
                 if (!(oldVal.HasValue && oldVal.Value > 0)) oldVal = null;
+
+                // Правило: цена по акции (price_new) не должна быть больше price_old. Больше — ошибка, оффер пропускается;
+                // равна — скидки нет, оффер не акционный и берётся как обычный (price_old у него отбрасывается)
+                bool eqOld = false;
+                var pn = GetDecimal(o, "price_new");
+                if (oldVal.HasValue && pn.HasValue && pn.Value > 0)
+                {
+                    if (pn.Value > oldVal.Value) { CountInvalid("price_new больше price_old"); return; }
+                    if (pn.Value == oldVal.Value) { oldVal = null; eqOld = true; }
+                }
                 if (opt.PromoOnly && !oldVal.HasValue) { st.NotPromo++; return; }
 
                 string id = GetString(o, "id") ?? "";
@@ -316,6 +326,7 @@ public static partial class Converter
                 var price = GetDecimal(o, "price_new");
                 decimal p = price.HasValue && price.Value > 0 ? price.Value : 0m;
                 if (p <= 0) { CountInvalid("price_new не больше нуля"); return; }
+                if (eqOld) priceOldEqual++;
 
                 if (buffer == null)
                 {

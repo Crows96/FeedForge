@@ -37,6 +37,7 @@ public sealed class S3BrowserDialog : Form
 
     public S3BrowserDialog(AppSettings settings, S3BrowseMode mode)
     {
+        Icon = AppIcon.Get();
         this.mode = mode;
         Text = mode == S3BrowseMode.Networks ? "Сети из S3" : "Добавить из S3";
         Font = new Font("Segoe UI", 9F);
